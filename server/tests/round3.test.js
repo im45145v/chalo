@@ -107,7 +107,7 @@ test('R3.2 host photo upload: validation, serving, ownership, cover index, clean
   assert.equal((await s.api('POST', '/host/events', evBody(100, { photos: ['javascript:alert(1)'] }), t1)).status, 400);
   assert.equal((await s.api('POST', '/host/events', evBody(100, { photos: Array(9).fill('https://x.example/a.jpg') }), t1)).status, 400);
   assert.equal((await s.api('POST', '/host/events', evBody(100, { photos: [up.url], cover_photo_index: 3 }), t1)).status, 400);
-  assert.equal((await s.api('POST', '/host/events', evBody(100, { photos: ['https://x.example/a.jpg'] }), t1)).status, 200);
+  assert.equal((await s.api('POST', '/host/events', evBody(100, { photos: ['https://x.example/a.jpg'] }), t1)).status, 400) // L7: external https photos are rejected;
   // list/detail expose photos
   await s.api('POST', `/host/events/${ev.id}/publish`, {}, t1);
   const card = (await s.api('GET', '/events')).body.events.find((e) => e.id === ev.id);
@@ -215,7 +215,7 @@ test('R3.4b payouts-summary (json + csv) and richer metrics', async () => {
   ctx.advance(99); // inside check-in window; refund tiers default: <24h -> 0%
   L.checkIn(ctx, h.user, ev.id, { registration_id: ctx.get('SELECT id FROM registrations WHERE user_id=?', users[0].id).id });
   L.cancelRegistration(ctx, users[1], ev.id);
-  L.completeEvent(ctx, ev.id);
+  L.completeEvent(ctx, ev.id); ctx.advance(30); L.sweep(ctx); // forfeiture is final only after the 24h dispute window
   const sm = (await s.api('GET', `/host/events/${ev.id}/payouts-summary`, null, t)).body;
   assert.equal(sm.collected_paise, 60000); assert.equal(sm.refunded_paise, 20000); assert.equal(sm.forfeited_paise, 40000); assert.equal(sm.held_paise, 0); assert.equal(sm.net_paise, 40000);
   assert.ok(sm.lines.every((l) => l.first_name && !('phone' in l)));

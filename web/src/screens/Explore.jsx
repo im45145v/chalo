@@ -127,7 +127,7 @@ export default function Explore() {
     <>
       <header className="topbar">
         <img src={theme === 'dark' ? logoDark : logoUrl} alt="Chalo" height="34" width="96" style={{ height: 34 }} />
-        <button className="citybtn" onClick={() => setCitySheet(true)} aria-label={t('change_city')}>{city.name}<I.caret size={16} /></button>
+        <button className="citybtn" onClick={() => setCitySheet(true)} aria-label={city.name + ', ' + t('change_city')}>{city.name}<I.caret size={16} /></button>
         <span className="grow" />
         <button className="bell" onClick={() => nav('/inbox')} aria-label={t('notifications') + (notifs?.unread ? ', ' + t('n_unread', { n: notifs.unread }) : '')}><I.bell size={24} />{notifs?.unread > 0 && <span className="badge" aria-hidden="true">{notifs.unread}</span>}</button>
         <button className="chip" onClick={() => setShort(!short)} aria-pressed={short} aria-label={short ? t('back_to_list') : t('saved_plans')} style={{ gap: 6, padding: '0 12px' }}>{short ? <I.list size={18} /> : <I.bookmark size={18} />}<span className="hide-xs">{short ? t('list') : t('saved')}</span></button>

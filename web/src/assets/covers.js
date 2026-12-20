@@ -17,10 +17,13 @@ function rng(seed) {
 }
 const f = (n) => Math.round(n * 10) / 10;
 const esc = (s) => String(s).replace(/[<>&"]/g, '');
-function colors(g, cat) {
-  let c = Array.isArray(g) ? g : typeof g === 'string' ? (g.match(/#[0-9a-fA-F]{6}/g) || []) : [];
-  return c.length >= 2 ? c : DEF[cat];
+const HEX = /^#[0-9a-fA-F]{6}$/;
+/** Cover gradients come from the server / other hosts: untrusted. Only #RRGGBB pairs are ever interpolated into SVG/CSS. */
+export function safeGradient(g, cat) {
+  const c = Array.isArray(g) ? g : typeof g === 'string' ? (g.match(/#[0-9a-fA-F]{6}(?![0-9a-fA-F])/g) || []) : [];
+  return c.length >= 2 && HEX.test(c[0]) && HEX.test(c[1]) ? [c[0], c[1]] : DEF[cat] || DEF.trek;
 }
+const colors = safeGradient;
 const hills = (r, n, base, cols, amp) => {
   let out = '';
   for (let i = 0; i < n; i++) {

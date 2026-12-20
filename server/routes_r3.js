@@ -1,6 +1,6 @@
 // Round 3 routes: uploads, host dashboard data, safety/share, payouts, richer metrics.
 import express from 'express';
-import { err, uuid, token, jparse, maskField, maskPhone, firstName, istMidnight, istDow, DAY, HOUR } from './util.js';
+import { err, uuid, token, jparse, maskField, stripUrls, maskPhone, firstName, istMidnight, istDow, DAY, HOUR } from './util.js';
 import * as L from './lifecycle.js';
 import * as E from './events.js';
 import * as S from './serializers.js';
@@ -97,7 +97,7 @@ export function mountRound3(r, { ctx, h, need, needHost, staffEvent, resolveEven
   r.delete('/me/trusted-contacts/:id', h((req) => { ctx.run('DELETE FROM trusted_contacts WHERE id=? AND user_id=?', req.params.id, need(req).id); return { ok: true }; }));
 
   const SHARE_TTL = 6 * HOUR;
-  const baseOf = (req) => (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const baseOf = (req) => ctx.baseUrl(req);
   const memberOf = (u, ev) => { const reg = ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', ev.id, u.id); return (reg && ['sure', 'attended'].includes(reg.state)) || L.isStaff(ctx, ev, u.id); };
   const shareFor = (ev, u) => {
     let sl = ctx.get('SELECT * FROM share_links WHERE event_id=? AND user_id=?', ev.id, u.id);
@@ -107,12 +107,13 @@ export function mountRound3(r, { ctx, h, need, needHost, staffEvent, resolveEven
   const expiresAt = (ev) => new Date(Date.parse(ev.ends_at) + SHARE_TTL).toISOString();
   r.post('/events/:id/share-plan', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id);
+    L.assertCanView(ctx, ev, u, typeof req.query.t === 'string' ? req.query.t : null);
     if (!memberOf(u, ev)) throw err(403, 'NOT_CONFIRMED', 'Confirm your seat first, then you can share the plan with someone you trust');
     if (ev.status === 'cancelled') throw err(409, 'EVENT_CANCELLED', 'This plan was cancelled');
     const sl = shareFor(ev, u), url = `${baseOf(req)}/s/${sl.token}`;
     const host = ctx.get('SELECT display_name FROM hosts WHERE id=?', ev.host_id);
     const when = new Date(ev.starts_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
-    const text = `Hi! I'm going to "${ev.title}" on ${when}${ev.meeting_point ? ` (meeting point: ${ev.meeting_point})` : ''}. Host: ${host.display_name}. You can follow my plan live here: ${url}`;
+    const text = `Hi! I'm going to "${stripUrls(ev.title)}" on ${when}${ev.meeting_point ? ` (meeting point: ${stripUrls(ev.meeting_point)})` : ''}. Host: ${host.display_name}. You can follow my plan live here: ${url}`;
     let to = '';
     if (req.body?.contact_id) { const c = ctx.get('SELECT * FROM trusted_contacts WHERE id=? AND user_id=?', String(req.body.contact_id), u.id); if (!c) throw err(404, 'NOT_FOUND', 'Contact not found'); to = c.phone.replace(/\D/g, ''); }
     return { text, wa_url: `https://wa.me/${to}?text=${encodeURIComponent(text)}`, share_url: url, token: sl.token, expires_at: expiresAt(ev) };

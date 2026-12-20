@@ -1,5 +1,6 @@
 // Production hardening: security headers, PII-safe structured logs, write rate limiting, go-live checklist.
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 
 export const CSP = [
   "default-src 'self'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'", "object-src 'none'",
@@ -12,7 +13,7 @@ export function securityHeaders({ prod = false } = {}) {
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.set('X-Frame-Options', 'DENY');
-    res.set('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), payment=(self)');
+    res.set('Permissions-Policy', 'geolocation=(self), camera=(self), microphone=(), payment=(self)');
     res.set('Cross-Origin-Opener-Policy', 'same-origin');
     if (!req.path.startsWith('/api/') || req.path.startsWith('/api/uploads')) res.set('Content-Security-Policy', CSP);
     if (prod) res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
@@ -56,8 +57,9 @@ export function requestLogger({ sink = console.log, enabled = true } = {}) {
   };
 }
 
-// ---- rate limit on writes (fixed window, per user token or IP)
-export function writeRateLimiter({ max = 120, anonMax = 30, windowMs = 60000, now = () => Date.now() } = {}) {
+// ---- rate limit on writes (fixed window). The session is resolved first (req.user, set by the auth middleware):
+// a valid token is bucketed per user; a missing/invalid token falls back to the client IP (set TRUST_PROXY behind a proxy).
+export function writeRateLimiter({ max = 120, anonMax = 30, windowMs = 60000, now = () => Date.now(), maxKeys = 50000 } = {}) {
   const buckets = new Map();
   let lastSweep = 0;
   return (req, res, next) => {
@@ -65,9 +67,13 @@ export function writeRateLimiter({ max = 120, anonMax = 30, windowMs = 60000, no
     const p = req.path;
     if (p.startsWith('/api/dev/') || p.startsWith('/api/webhooks/')) return next();
     const t = now();
-    if (t - lastSweep > windowMs) { lastSweep = t; for (const [k, v] of buckets) if (v.reset <= t) buckets.delete(k); }
-    const auth = req.headers.authorization, authed = !!auth;
-    const key = authed ? 'u:' + crypto.createHash('sha256').update(auth).digest('hex').slice(0, 16) : 'ip:' + req.ip;
+    if (t - lastSweep > windowMs || buckets.size > maxKeys) {
+      lastSweep = t;
+      for (const [k, v] of buckets) if (v.reset <= t) buckets.delete(k);
+      if (buckets.size > maxKeys) { let drop = buckets.size - maxKeys; for (const k of buckets.keys()) { if (drop-- <= 0) break; buckets.delete(k); } }
+    }
+    const authed = !!req.user;
+    const key = authed ? 'u:' + req.user.id : 'ip:' + req.ip;
     let b = buckets.get(key);
     if (!b || b.reset <= t) { b = { n: 0, reset: t + windowMs }; buckets.set(key, b); }
     b.n++;
@@ -77,6 +83,18 @@ export function writeRateLimiter({ max = 120, anonMax = 30, windowMs = 60000, no
     }
     next();
   };
+}
+
+// ---- production startup guard: refuse to boot with demo-grade settings
+export const demoSeedEnabled = (env) => (env.NODE_ENV === 'production' ? env.SEED_DEMO === '1' : env.SEED_DEMO !== '0');
+export function productionStartupErrors(env) {
+  if (env.NODE_ENV !== 'production') return [];
+  const e = [];
+  if (env.OTP_CODE) e.push('OTP_CODE is set: one shared login code lets anyone log in as anyone. Unset OTP_CODE and use OTP_PROVIDER.');
+  if (env.SEED_DEMO === '1') e.push('SEED_DEMO=1: demo users, demo admin and fake events must never be created in production. Unset SEED_DEMO (it defaults to off in production).');
+  if (env.MOCK_PAYMENTS !== '0' && !env.MOCK_WEBHOOK_SECRET) e.push('Mock payments are on (MOCK_PAYMENTS is not 0) but MOCK_WEBHOOK_SECRET is not set. Set MOCK_WEBHOOK_SECRET to a long random value, or set MOCK_PAYMENTS=0.');
+  if (!/^https:\/\/[^\s/]+/i.test(env.PUBLIC_URL || '')) e.push('PUBLIC_URL must be set to your https URL (e.g. https://chalo.example). Links are never built from the Host header.');
+  return e;
 }
 
 // ---- go-live checklist
@@ -103,4 +121,43 @@ export function formatChecklist(items) {
   const todo = items.filter((i) => !i.ok).length;
   lines.push(`${todo} item${todo === 1 ? '' : 's'} need attention before real users.`, '');
   return lines.join('\n');
+}
+
+// ---- response compression (brotli > gzip) for text-like responses. No dependency; compressed static assets are cached in memory.
+const COMPRESSIBLE = /^(?:text\/|application\/(?:json|javascript|xml|manifest\+json)|image\/svg\+xml)/i;
+export function compression({ threshold = 1024, cacheMax = 64 } = {}) {
+  const cache = new Map();
+  return (req, res, next) => {
+    res.append('Vary', 'Accept-Encoding');
+    const ae = String(req.headers['accept-encoding'] || '');
+    const enc = /\bbr\b/i.test(ae) ? 'br' : /\bgzip\b/i.test(ae) ? 'gzip' : null;
+    if (!enc || req.method === 'HEAD') return next();
+    const write = res.write.bind(res), end = res.end.bind(res);
+    let chunks = null, decided = false;
+    const decide = () => {
+      decided = true;
+      const ct = String(res.getHeader('Content-Type') || '');
+      if (res.statusCode !== 200 || res.getHeader('Content-Encoding') || !COMPRESSIBLE.test(ct) || /no-transform/i.test(String(res.getHeader('Cache-Control') || ''))) { res.write = write; res.end = end; return false; }
+      chunks = []; return true;
+    };
+    const toBuf = (c, e) => (c == null ? null : Buffer.isBuffer(c) ? c : Buffer.from(c, typeof e === 'string' ? e : 'utf8'));
+    res.write = (c, e, cb) => { if (!decided && !decide()) return write(c, e, cb); const b = toBuf(c, e); if (b) chunks.push(b); if (typeof e === 'function') e(); else if (typeof cb === 'function') cb(); return true; };
+    res.end = (c, e, cb) => {
+      if (!decided && !decide()) return end(c, e, cb);
+      if (typeof c === 'function') { cb = c; c = null; } else if (typeof e === 'function') { cb = e; e = null; }
+      const b = toBuf(c, e); if (b) chunks.push(b);
+      const body = Buffer.concat(chunks);
+      res.write = write; res.end = end;
+      if (body.length < threshold) { res.setHeader('Content-Length', body.length); return end(body, cb); }
+      const etag = res.getHeader('ETag'), key = etag ? `${enc}|${req.originalUrl}|${etag}` : null;
+      let out = key ? cache.get(key) : null;
+      if (!out) {
+        out = enc === 'br' ? zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: key ? 5 : 3, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } }) : zlib.gzipSync(body, { level: key ? 9 : 6 });
+        if (key) { if (cache.size >= cacheMax) cache.delete(cache.keys().next().value); cache.set(key, out); }
+      }
+      res.setHeader('Content-Encoding', enc); res.setHeader('Content-Length', out.length);
+      return end(out, cb);
+    };
+    next();
+  };
 }

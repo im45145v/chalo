@@ -1,6 +1,7 @@
 node_modules/
 web/node_modules/
-server/data/
+server/data/*
+!server/data/calendar.json
 *.sqlite
 *.sqlite-journal
 .env

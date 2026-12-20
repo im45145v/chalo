@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useApp } from './ctx.jsx';
-import { coverVariant } from './assets/covers.js';
+import { coverVariant, safeGradient } from './assets/covers.js';
 import qrcode from 'qrcode-generator';
 import { Link } from 'react-router-dom';
 import { CatIcon, I } from './icons.jsx';
-import { CATS, initial, avColor, fmtWhen, price, rupees, hasDeposit, depositPaise, moneySplit, eventPhotos, uniqueNames } from './util.js';
+import { CATS, initial, avColor, fmtWhen, price, rupees, hasDeposit, depositPaise, moneySplit, eventPhotos, uniqueNames, fmtKm, statusLabel } from './util.js';
 
 export const photoUrl = (u) => (u && u.startsWith('/uploads/') ? '/api' + u : u);
-const grad = (g) => (Array.isArray(g) && g.length > 1 ? `linear-gradient(135deg,${g[0]},${g[1]})` : typeof g === 'string' && g.includes('gradient') ? g : 'linear-gradient(135deg,#FF5A1F,#FFC21A)');
+const grad = (g, cat) => { const [a, b] = safeGradient(g, cat); return `linear-gradient(135deg,${a},${b})`; };
 
 export function Cover({ cover, cat, big, children, event, noPhoto }) {
   const { dataSaver, t } = useApp();
@@ -25,7 +25,8 @@ export function Cover({ cover, cat, big, children, event, noPhoto }) {
   }, [c.gradient && JSON.stringify(c.gradient), category, slug, title, big, dataSaver, !!photo]);
   const col = CATS[category]?.c || '#FF5A1F';
   return (
-    <div className={'cover' + (big ? ' big' : '')} role="img" aria-label={photo ? title || t('cover_photo') : `${CATS[category]?.label || 'Activity'} illustration`} style={dataSaver ? { background: grad(c.gradient) } : undefined}>
+    <div className={'cover' + (big ? ' big' : '')} style={dataSaver ? { background: grad(c.gradient, category) } : undefined}>
+      <span className="sr">{photo ? title || t('cover_photo') : `${CATS[category]?.label || 'Activity'} illustration`}</span>
       {photo ? <img className="cphoto" src={photo} alt="" loading="lazy" decoding="async" onError={() => setBad(true)} />
         : dataSaver ? <span className="em" aria-hidden="true">{c.emoji || CATS[category]?.e}</span>
         : <div style={{ position: 'absolute', inset: 0 }} dangerouslySetInnerHTML={{ __html: svg }} />}
@@ -101,6 +102,8 @@ export function Pills({ e, skipWomen }) {
   return (
     <span className="row wrap" style={{ gap: 4 }}>
       {women && !skipWomen && <span className="tag women">{t('women_only')}</span>}
+      {e.require_verified_gender && <span className="tag women"><I.tick size={11} />{t('verified_only_tag')}</span>}
+      {e.status_label === 'Happening now' && <span className="tag ok">{statusLabel(e, t)}</span>}
       {e.join_mode === 'approval' && <span className="tag">{t('host_approves')}</span>}
       {hasDeposit(e) && <span className="tag warn">{t('deposit_tag', { amt: rupees(depositPaise(e)) })}</span>}
       {e.status === 'full' && <span className="tag">{t('full')}</span>}
@@ -113,7 +116,7 @@ export function EventCard({ e }) {
   const { t } = useApp();
   const women = e.gender_rule === 'women_only';
   return (
-    <Link to={`/e/${e.slug || e.id}`} className="card feed" aria-label={e.title}>
+    <Link to={`/e/${e.slug || e.id}`} className="card feed">
       <Cover event={e}>{women && <span className="stk tag women">{t('women_only')}</span>}</Cover>
       <div className="cbody">
         <div className="row between" style={{ alignItems: 'flex-start' }}>
@@ -122,10 +125,10 @@ export function EventCard({ e }) {
         </div>
         <div className="small muted row wrap" style={{ gap: 10 }}>
           <span>{fmtWhen(e.starts_at)}</span>
-          <span className="row" style={{ gap: 2 }}><I.pin size={14} />{e.area}{e.distance_km != null && <b> · {Number(e.distance_km).toFixed(1)} km</b>}</span>
+          <span className="row" style={{ gap: 2 }}><I.pin size={14} />{e.area}{e.distance_km != null && <b> · {fmtKm(e.distance_km)}</b>}</span>
         </div>
         <Progress p={e.progress} compact hero />
-        {(e.join_mode === 'approval' || hasDeposit(e) || e.status === 'full' || e.status === 'cancelled') && <div style={{ marginTop: 6 }}><Pills e={e} skipWomen /></div>}
+        {(e.join_mode === 'approval' || e.require_verified_gender || e.status_label === 'Happening now' || hasDeposit(e) || e.status === 'full' || e.status === 'cancelled') && <div style={{ marginTop: 6 }}><Pills e={e} skipWomen /></div>}
       </div>
     </Link>
   );
@@ -170,8 +173,8 @@ export function Sheet({ onClose, title, children }) {
 }
 
 export function GenderBar({ roster, split }) {
+  // Roster entries no longer carry gender: the bar comes only from the server's aggregate gender_split.
   const g = split ? { f: split.female || 0, m: split.male || 0, o: split.other || 0 } : { f: 0, m: 0, o: 0 };
-  if (!split) (roster || []).forEach((r) => { const x = (r.gender || '').toLowerCase(); if (x.startsWith('f') || x === 'woman') g.f++; else if (x.startsWith('m')) g.m++; else g.o++; });
   const tot = g.f + g.m + g.o; if (!tot) return null;
   return (
     <div>
@@ -184,11 +187,11 @@ export function GenderBar({ roster, split }) {
 }
 
 export function Avatars({ roster }) {
-  const names = uniqueNames(roster);
+  const names = (roster || []).map((r) => (r.first_name || '?') + (r.initial ? ' ' + r.initial + '.' : '') + (r.disambiguator ? ' (' + r.disambiguator + ')' : ''));
   return (
     <div className="avs">
       {(roster || []).map((r, i) => (
-        <div className="av" key={r.id || i} title={names[i] + (r.state === 'maybe' ? ' (maybe)' : '')}>
+        <div className="av" key={i} title={names[i] + (r.state === 'maybe' ? ' (maybe)' : '')}>
           <b className={r.state === 'maybe' ? 'maybe' : ''} style={{ background: r.avatar?.color ? r.avatar.color + 'cc' : avColor(r.first_name) }}>{r.avatar?.emoji || initial(r.first_name)}{r.verified && <span className="vt"><I.tick size={9} /></span>}</b>
           {names[i]}{r.state === 'maybe' && <span className="sr"> (maybe)</span>}
         </div>

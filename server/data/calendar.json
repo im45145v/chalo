@@ -1,0 +1,240 @@
+{
+ "version": 1,
+ "note": "Dates are approximate for lunar festivals (approx:true): verify with a local panchang. 2026 and 2027 only; seasonal entries use month ranges.",
+ "entries": [
+  {
+   "slug": "sankranti",
+   "name": "Sankranti / Pongal",
+   "kind": "festival",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "sankranti",
+   "description": "Kite days, til-gud and rangoli. Harvest-festival plans around mid-January.",
+   "lead_weeks": 6,
+   "approx": false,
+   "dates": {
+    "2026": [
+     "2026-01-13",
+     "2026-01-16"
+    ],
+    "2027": [
+     "2027-01-13",
+     "2027-01-16"
+    ]
+   }
+  },
+  {
+   "slug": "ramzan-chai-walks",
+   "name": "Ramzan Irani-chai & iftar walks",
+   "kind": "festival",
+   "city_ids": [
+    "hyd",
+    "blr"
+   ],
+   "season": "none",
+   "description": "Evening heritage and food walks during Ramzan (Old City Hyderabad, Shivajinagar Bangalore). Dates follow the moon sighting.",
+   "lead_weeks": 6,
+   "approx": true,
+   "dates": {
+    "2026": [
+     "2026-02-18",
+     "2026-03-19"
+    ],
+    "2027": [
+     "2027-02-08",
+     "2027-03-09"
+    ]
+   }
+  },
+  {
+   "slug": "ugadi",
+   "name": "Ugadi / Gudi Padwa",
+   "kind": "festival",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "ugadi",
+   "description": "Telugu and Kannada new year: pachadi, rangoli, temple-street walks.",
+   "lead_weeks": 8,
+   "approx": true,
+   "dates": {
+    "2026": [
+     "2026-03-17",
+     "2026-03-20"
+    ],
+    "2027": [
+     "2027-04-05",
+     "2027-04-08"
+    ]
+   }
+  },
+  {
+   "slug": "summer-early-mornings",
+   "name": "Summer early-morning plans",
+   "kind": "season",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "none",
+   "description": "Beat the heat: sunrise runs, early trail walks and cool-hours workshops.",
+   "lead_weeks": 4,
+   "approx": false,
+   "recurring": {
+    "from": "04-01",
+    "to": "05-31"
+   }
+  },
+  {
+   "slug": "monsoon-treks",
+   "name": "Monsoon treks & rain walks",
+   "kind": "season",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "monsoon",
+   "description": "Green trails, waterfalls and chai in the rain. Check rain plans.",
+   "lead_weeks": 4,
+   "approx": false,
+   "recurring": {
+    "from": "06-15",
+    "to": "09-30"
+   }
+  },
+  {
+   "slug": "bonalu",
+   "name": "Bonalu",
+   "kind": "festival",
+   "city_ids": [
+    "hyd"
+   ],
+   "season": "bonalu",
+   "description": "Hyderabad's Ashada festival: Golconda, Secunderabad and Old City processions and food.",
+   "lead_weeks": 6,
+   "approx": true,
+   "dates": {
+    "2026": [
+     "2026-07-12",
+     "2026-08-09"
+    ],
+    "2027": [
+     "2027-07-04",
+     "2027-08-01"
+    ]
+   }
+  },
+  {
+   "slug": "ganesh-chaturthi",
+   "name": "Ganesh Chaturthi",
+   "kind": "festival",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "none",
+   "description": "Idol-making workshops, pandal walks and eco-friendly immersion plans.",
+   "lead_weeks": 6,
+   "approx": true,
+   "dates": {
+    "2026": [
+     "2026-09-14",
+     "2026-09-24"
+    ],
+    "2027": [
+     "2027-09-04",
+     "2027-09-14"
+    ]
+   }
+  },
+  {
+   "slug": "dasara",
+   "name": "Dasara / Navratri",
+   "kind": "festival",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "none",
+   "description": "Bommala Koluvu, Mysuru-style heritage plans, garba and dandiya evenings.",
+   "lead_weeks": 6,
+   "approx": true,
+   "dates": {
+    "2026": [
+     "2026-10-11",
+     "2026-10-21"
+    ],
+    "2027": [
+     "2027-10-01",
+     "2027-10-10"
+    ]
+   }
+  },
+  {
+   "slug": "diwali",
+   "name": "Diwali",
+   "kind": "festival",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "diwali",
+   "description": "Diya painting, rangoli, sweet-making and festive-lights walks.",
+   "lead_weeks": 6,
+   "approx": true,
+   "dates": {
+    "2026": [
+     "2026-11-06",
+     "2026-11-10"
+    ],
+    "2027": [
+     "2027-10-27",
+     "2027-10-31"
+    ]
+   }
+  },
+  {
+   "slug": "winter-sunrise-treks",
+   "name": "Winter sunrise treks",
+   "kind": "season",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "winter",
+   "description": "Cool, clear mornings: Nandi Hills, Ananthagiri, Skandagiri sunrise climbs.",
+   "lead_weeks": 4,
+   "approx": false,
+   "recurring": {
+    "from": "11-01",
+    "to": "02-15"
+   }
+  },
+  {
+   "slug": "long-weekends",
+   "name": "Long weekends",
+   "kind": "long_weekend",
+   "city_ids": [
+    "blr",
+    "hyd"
+   ],
+   "season": "none",
+   "description": "Plans stretched across a long weekend: short getaways and multi-day trails.",
+   "lead_weeks": 3,
+   "approx": true,
+   "dates": {
+    "2026": [
+     "2026-01-24",
+     "2026-01-26"
+    ],
+    "2027": [
+     "2027-01-23",
+     "2027-01-26"
+    ]
+   }
+  }
+ ]
+}

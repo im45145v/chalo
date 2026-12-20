@@ -8,6 +8,8 @@ import * as S from './serializers.js';
 import * as C from './chat.js';
 import { seedAll } from './seed.js';
 import { cityBBox } from './cities.js';
+import { resolveSession, createSession, bearerOf } from './session.js';
+import * as CH from './cohosts.js';
 import { renderRow } from './outbound.js';
 import { availableLocales, isSupportedLocale, normalizeLocale } from '../shared/i18n.js';
 import { nextAction } from './plans.js';
@@ -19,14 +21,7 @@ export function buildRouter(ctx) {
   const r = express.Router();
 
   // ---- auth middleware
-  r.use((req, _res, next) => {
-    const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
-    if (m) {
-      const s = ctx.get('SELECT user_id FROM sessions WHERE token=?', m[1]);
-      if (s) req.user = ctx.get('SELECT * FROM users WHERE id=?', s.user_id);
-    }
-    next();
-  });
+  r.use((req, _res, next) => { try { if (req.user === undefined) req.user = resolveSession(ctx, req); } catch (e) { return next(e); } next(); }); // app.js normally did this already (rate limiter needs it)
   const need = (req) => { if (!req.user) throw err(401, 'AUTH_REQUIRED', 'Please log in'); return req.user; };
   const hostOf = (u) => ctx.get('SELECT * FROM hosts WHERE user_id=?', u.id) || ctx.get('SELECT h.* FROM hosts h JOIN host_members m ON m.host_id=h.id WHERE m.user_id=?', u.id);
   const needHost = (req) => { const u = need(req); const ho = hostOf(u); if (!ho) throw err(403, 'HOST_REQUIRED', 'Create a host profile first'); return ho; };
@@ -37,7 +32,8 @@ export function buildRouter(ctx) {
     return ev;
   };
   const needAdmin = (req) => { const u = need(req); if (!u.is_admin) throw err(403, 'ADMIN_ONLY', 'Admins only'); return u; };
-  const tokenFor = (userId) => { const t = token(24); ctx.run('INSERT INTO sessions(token,user_id,created_at) VALUES (?,?,?)', t, userId, ctx.nowISO()); return t; };
+  const tokenFor = (userId) => { const t = token(24); createSession(ctx, t, userId); return t; };
+  const cleanName = (name) => { if (maskField(name, 'name').warning) throw err(400, 'BAD_NAME', 'Names cannot contain phone numbers, links or social handles'); };
   const normPhone = (p) => { const d = String(p || '').replace(/\D/g, '').slice(-10); if (!/^[6-9]\d{9}$/.test(d)) throw err(400, 'BAD_PHONE', 'Enter a valid 10-digit Indian mobile number'); return '+91' + d; };
   const meOut = (u) => ({ ...S.meView(u), is_host: !!hostOf(u), locale: normalizeLocale(u.language), available_locales: availableLocales(), unread_notifications: ctx.get('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND read_at IS NULL', u.id).n });
   const strictCoord = (v, lim, name) => { const ok = typeof v === 'number' || (typeof v === 'string' && v.trim() !== ''); const n = ok ? Number(v) : NaN; if (!isFinite(n) || Math.abs(n) > lim) throw err(400, 'VALIDATION', `${name} must be a number between -${lim} and ${lim}`); return n; };
@@ -49,26 +45,35 @@ export function buildRouter(ctx) {
   r.get('/locales', h(() => ({ default: 'en', locales: availableLocales(), hide_below_coverage: 60 })));
 
   // ---- auth (real clock for rate limits)
-  const WINDOW = 10 * 60000;
-  const bump = (map, key) => { const now = Date.now(); const arr = (map.get(key) || []).filter((t) => now - t < WINDOW); arr.push(now); map.set(key, arr); return arr.length; };
-  const countOf = (map, key) => (map.get(key) || []).filter((t) => Date.now() - t < WINDOW).length;
+  const OT = ctx.otp, clientIp = (req) => String(req.ip || req.socket?.remoteAddress || 'unknown');
+  const checkOtpEnabled = () => { if (!ctx.otpService.enabled) throw err(503, 'OTP_NOT_CONFIGURED', 'Login by OTP is not available right now. Please try again later.'); };
   r.post('/auth/otp', h((req) => {
-    const phone = normPhone(req.body?.phone);
-    if (!ctx.otpService.enabled) throw err(503, 'OTP_NOT_CONFIGURED', 'Login by OTP is not available right now. Please try again later.');
-    if (bump(ctx.otp.sends, phone) > 5) throw err(429, 'OTP_RATE_LIMITED', 'Too many OTP requests. Try again in a few minutes.');
+    const phone = normPhone(req.body?.phone), ip = clientIp(req);
+    checkOtpEnabled();
+    OT.sweep();
+    if (OT.bump(OT.sends, phone) > 5 || OT.bump(OT.ipSends, ip) > 20) throw err(429, 'OTP_RATE_LIMITED', 'Too many OTP requests. Try again in a few minutes.');
     ctx.otpService.send(phone);
-    return { sent: true, is_new_user: !ctx.get('SELECT 1 x FROM users WHERE phone=?', phone), ...(ctx.devTools ? { dev_otp: ctx.otpCode } : {}) };
+    // identical for new and existing numbers: whether a profile is needed is only revealed after the OTP is proven (verify)
+    return { sent: true, ...(ctx.devTools ? { dev_otp: ctx.otpCode } : {}) };
   }));
-  r.post('/auth/verify', h((req) => {
-    const b = req.body || {}, phone = normPhone(b.phone);
-    if (countOf(ctx.otp.fails, phone) >= 5) throw err(429, 'OTP_LOCKED', 'Too many wrong attempts. Try again later.');
-    if (!ctx.otpService.enabled) throw err(503, 'OTP_NOT_CONFIGURED', 'Login by OTP is not available right now. Please try again later.');
-    if (!ctx.otpService.verify(phone, b.otp)) { bump(ctx.otp.fails, phone); throw err(401, 'BAD_OTP', 'Wrong OTP'); }
+  r.post('/auth/verify', h((req, res) => {
+    const b = req.body || {}, phone = normPhone(b.phone), ip = clientIp(req), pairKey = phone + '|' + ip;
+    OT.sweep();
+    if (OT.count(OT.fails, pairKey) >= 5) throw err(429, 'OTP_LOCKED', 'Too many wrong attempts. Try again later.');
+    // global per-phone soft cap: never locks the real user out, only slows guessing down (exponential backoff, max 5 min)
+    const pf = OT.count(OT.phoneFails, phone);
+    if (pf >= 10) {
+      const waitMs = Math.min(300000, 1000 * 2 ** (pf - 10)), left = OT.last(OT.phoneFails, phone) + waitMs - Date.now();
+      if (left > 0) { res.set('Retry-After', String(Math.ceil(left / 1000))); throw err(429, 'OTP_DELAYED', 'Too many wrong attempts for this number. Please wait a moment and try again.', { retry_after_s: Math.ceil(left / 1000) }); }
+    }
+    checkOtpEnabled();
+    if (!ctx.otpService.verify(phone, b.otp)) { OT.bump(OT.fails, pairKey); OT.bump(OT.phoneFails, phone); throw err(401, 'BAD_OTP', 'Wrong OTP'); }
     let u = ctx.get('SELECT * FROM users WHERE phone=?', phone);
     if (!u) {
       const name = typeof b.name === 'string' ? b.name.trim() : '';
       if (!name) return { new_user: true, needs_profile: true, token: null, user: null };
       if (name.length > 60) throw err(400, 'VALIDATION', 'name too long');
+      cleanName(name);
       if (b.gender != null && !['female', 'male', 'other'].includes(b.gender)) throw err(400, 'VALIDATION', 'gender must be female|male|other');
       if (b.dob) { const a = ageFromDob(b.dob, ctx.nowMs()); if (a == null) throw err(400, 'VALIDATION', 'bad dob'); if (a < 18) throw err(403, 'UNDERAGE', 'Chalo is for 18+'); }
       else if (!b.adult_confirmed) throw err(400, 'ADULT_REQUIRED', 'Please confirm you are 18+');
@@ -76,16 +81,19 @@ export function buildRouter(ctx) {
       const id = uuid();
       ctx.run('INSERT INTO users(id,phone,name,gender,dob,avatar,language,city_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)', id, phone, name, b.gender || null, b.dob || null, JSON.stringify(S.avatarFor(name)), 'en', b.city_id || null, ctx.nowISO());
       u = ctx.get('SELECT * FROM users WHERE id=?', id);
+      CH.linkInvitesOnSignup(ctx, u);
     }
+    if (!u.is_admin && ctx.adminPhones().includes(u.phone)) { ctx.run('UPDATE users SET is_admin=1 WHERE id=?', u.id); u = ctx.get('SELECT * FROM users WHERE id=?', u.id); } // ADMIN_PHONES bootstrap
     return { token: tokenFor(u.id), user: meOut(u), new_user: false };
   }));
-  r.post('/auth/logout', h((req) => { const m = /^Bearer (.+)$/.exec(req.headers.authorization || ''); if (m) ctx.run('DELETE FROM sessions WHERE token=?', m[1]); return { ok: true }; }));
+  r.post('/auth/logout', h((req) => { const t = bearerOf(req); if (t) ctx.run('DELETE FROM sessions WHERE token=?', t); return { ok: true }; }));
+  r.post('/auth/logout-all', h((req) => { const u = need(req); const n = ctx.run('DELETE FROM sessions WHERE user_id=?', u.id).changes; return { ok: true, revoked: n }; }));
 
   // ---- me
   r.get('/me', h((req) => ({ user: meOut(need(req)) , ...meOut(need(req)) })));
   r.patch('/me', h((req) => {
     const u = need(req), b = req.body || {}, sets = {};
-    if (b.name !== undefined) { if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 60) throw err(400, 'VALIDATION', 'bad name'); sets.name = b.name.trim(); }
+    if (b.name !== undefined) { if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 60) throw err(400, 'VALIDATION', 'bad name'); cleanName(b.name); sets.name = b.name.trim(); }
     if (b.gender !== undefined) {
       if (!['female', 'male', 'other'].includes(b.gender)) throw err(400, 'VALIDATION', 'bad gender');
       if (u.gender && u.gender !== b.gender) throw err(409, 'GENDER_LOCKED', 'Gender cannot be changed once set (it keeps women-only plans safe). Contact support if this is a mistake.');
@@ -153,6 +161,8 @@ export function buildRouter(ctx) {
     }
     return f;
   };
+  // custom pins are matched/measured on their ~1 km fuzzed position so radius queries cannot triangulate a private location
+  const pubLat = (e) => (e.location_source === 'custom' && e.lat != null ? roundCoord(e.lat) : e.lat), pubLng = (e) => (e.location_source === 'custom' && e.lng != null ? roundCoord(e.lng) : e.lng);
   const applyEventFilters = (rows, f, skip = []) => rows.filter((e) => {
     if (f.range && !skip.includes('when') && !(Date.parse(e.starts_at) >= f.range[0] && Date.parse(e.starts_at) < f.range[1])) return false;
     if (f.city && e.city_id !== f.city) return false;
@@ -161,11 +171,11 @@ export function buildRouter(ctx) {
     if (f.maxPrice !== undefined && !skip.includes('maxPrice') && e.price_paise > f.maxPrice * 100) return false;
     if (f.vibe && !skip.includes('vibe') && !jparse(e.vibe_tags, []).includes(f.vibe)) return false;
     if (f.q && !skip.includes('q') && ![e.title, e.description, e.area, e.venue_name].some((x) => (x || '').toLowerCase().includes(f.q))) return false;
-    if (f.radius !== undefined && !skip.includes('radius') && !(e.lat != null && haversineKm(f.geo.lat, f.geo.lng, e.lat, e.lng) <= f.radius)) return false;
+    if (f.radius !== undefined && !skip.includes('radius') && !(e.lat != null && haversineKm(f.geo.lat, f.geo.lng, pubLat(e), pubLng(e)) <= f.radius)) return false;
     return true;
   });
   const emptySuggestions = (all, f) => {
-    const geo = f.geo, distOf = (e) => (geo && e.lat != null ? haversineKm(geo.lat, geo.lng, e.lat, e.lng) : null);
+    const geo = f.geo, distOf = (e) => (geo && e.lat != null ? haversineKm(geo.lat, geo.lng, pubLat(e), pubLng(e)) : null);
     const nearest = (rows) => [...rows].sort((a, b) => (distOf(a) ?? 1e9) - (distOf(b) ?? 1e9) || a.starts_at.localeCompare(b.starts_at)).slice(0, 5);
     const out = { message: null, widen_radius_km: null, dropped_filter: null, alternative_vibe: null, nearest_matches: [] };
     const options = [];
@@ -205,7 +215,7 @@ export function buildRouter(ctx) {
   const womenOnlyNearby = (all, f) => {
     if (f.radius === undefined || !f.geo) return null;
     const rows = applyEventFilters(all, f, ['radius', 'vibe', 'q']).filter((e) => e.gender_rule === 'women_only' && e.lat != null)
-      .map((e) => haversineKm(f.geo.lat, f.geo.lng, e.lat, e.lng)).filter((d) => d > f.radius && d <= f.radius + 25).sort((a, b) => a - b);
+              .map((e) => haversineKm(f.geo.lat, f.geo.lng, pubLat(e), pubLng(e))).filter((d) => d > f.radius && d <= f.radius + 25).sort((a, b) => a - b);
     return rows.length ? { count: rows.length, nearest_km: round1(rows[0]) } : null;
   };
   r.get('/events', h((req) => {
@@ -223,39 +233,37 @@ export function buildRouter(ctx) {
     if (!cards.length && filtered) { out.suggestions = emptySuggestions(all, f); out.women_only_nearby = womenOnlyNearby(all, f); }
     return out;
   }));
+  const tokenOf = (req) => (typeof req.query.t === 'string' ? req.query.t : typeof req.body?.share_token === 'string' ? req.body.share_token : null);
   r.get('/events/:idOrSlug', h((req) => {
     const ev = resolveEvent(req.params.idOrSlug), u = req.user;
-    const staff = u && (L.isStaff(ctx, ev, u.id) || u.is_admin);
-    if (ev.status === 'draft' && !staff) throw err(404, 'EVENT_NOT_FOUND', 'Event not found');
-    if (ev.visibility === 'unlisted' && !staff && req.query.t !== ev.share_token && !(u && ctx.get('SELECT 1 x FROM registrations WHERE event_id=? AND user_id=?', ev.id, u.id))) throw err(404, 'EVENT_NOT_FOUND', 'Event not found');
+    L.assertCanView(ctx, ev, u, tokenOf(req));
     const d = S.eventDetail(ctx, ev, u);
-    if (!d.myRegistration && req.query.token) {}
     return { event: d, ...d };
   }));
   r.get('/events/:slug/share', h((req) => {
     const ev = resolveEvent(req.params.slug);
-    if (ev.status === 'draft') throw err(404, 'EVENT_NOT_FOUND', 'Event not found');
-    if (ev.visibility === 'unlisted' && req.query.t !== ev.share_token) throw err(404, 'EVENT_NOT_FOUND', 'Event not found');
-    return S.shareView(ctx, ev, `${req.protocol}://${req.get('host')}`);
+    L.assertCanView(ctx, ev, req.user, tokenOf(req));
+    return S.shareView(ctx, ev, ctx.baseUrl(req));
   }));
 
   // ---- registration
   r.post('/events/:id/interest', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id), b = req.body || {};
-    const out = L.registerInterest(ctx, u, ev.id, { state: b.state || 'maybe', seats: b.seats, answers: b.answers && typeof b.answers === 'object' ? b.answers : null, buddy_opt_in: !!b.buddy_opt_in });
+    const out = L.registerInterest(ctx, u, ev.id, { state: b.state || 'maybe', seats: b.seats, answers: b.answers && typeof b.answers === 'object' ? b.answers : null, buddy_opt_in: !!b.buddy_opt_in, shareToken: tokenOf(req) });
     return { ...out, registration: S.regView(ctx, out.registration, ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)) };
   }));
   r.post('/events/:id/confirm', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id);
-    const out = L.confirmRegistration(ctx, u, ev.id);
+    const out = L.confirmRegistration(ctx, u, ev.id, { shareToken: tokenOf(req) });
     return { ...out, registration: S.regView(ctx, out.registration, ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)) };
   }));
   r.post('/events/:id/cancel', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id);
     const out = L.cancelRegistration(ctx, u, ev.id);
-    return { ...out, registration: S.regView(ctx, out.registration, ev), message: out.refunded_paise ? `Deposit wapas: ₹${Math.round(out.refunded_paise / 100)} aapke UPI mein.` : undefined };
+    return { ...out, registration: S.regView(ctx, out.registration, ev), message: out.refunded_paise ? `Deposit refunded: ₹${Math.round(out.refunded_paise / 100)} to your UPI account.` : undefined };
   }));
   r.post('/payments/:orderId/mock-pay', h((req) => {
+    if (!ctx.mockPayEnabled() || pay.provider.name !== 'mock') throw err(404, 'NOT_FOUND', 'Not found'); // never in production, never once a real provider is active
     const u = need(req);
     const out = L.mockPay(ctx, u, req.params.orderId, req.body?.outcome);
     const reg = L.getReg(ctx, out.payment.registration_id), ev = L.getEvent(ctx, out.payment.event_id);
@@ -264,11 +272,13 @@ export function buildRouter(ctx) {
       registration: S.regView(ctx, reg, ev), event_status: ev.status, room_id: room && ['sure', 'attended'].includes(reg.state) ? room.id : null };
   }));
   // Mock provider webhook endpoint (idempotent). Only mounted when mock payments are on.
-  r.post('/webhooks/mock', h((req) => {
-    if (process.env.MOCK_PAYMENTS === '0') throw err(404, 'NOT_FOUND', 'Not found');
+  r.post('/webhooks/mock', h((req, res) => {
+    if (!ctx.mockPaymentsOn() || pay.provider.name !== 'mock') throw err(404, 'NOT_FOUND', 'Not found');
     if (!ctx.mockSecret) throw err(503, 'WEBHOOK_NOT_CONFIGURED', 'Set MOCK_WEBHOOK_SECRET to enable the mock payment webhook');
+    const ip = clientIp(req); OT.sweep();
+    if (OT.count(OT.hookFails, ip) >= 5) { res.set('Retry-After', '600'); throw err(429, 'WEBHOOK_THROTTLED', 'Too many bad webhook attempts from this address. Try again later.'); } // throttle secret guessing by IP
     const got = Buffer.from(String(req.headers['x-mock-secret'] || '')), want = Buffer.from(ctx.mockSecret);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) throw err(401, 'BAD_WEBHOOK_SECRET', 'Missing or wrong webhook secret');
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) { OT.bump(OT.hookFails, ip); throw err(401, 'BAD_WEBHOOK_SECRET', 'Missing or wrong webhook secret'); }
     const out = L.handleWebhook(ctx, req.body);
     return { received: true, duplicate: !!out.duplicate };
   }));
@@ -298,6 +308,7 @@ export function buildRouter(ctx) {
     });
     return { plans, tab, default_tab, tab_counts };
   }));
+  r.post('/events/:id/attended-claim', h((req, res) => { const u = need(req), ev = resolveEvent(req.params.id); const out = L.fileAttendanceClaim(ctx, u, ev.id, req.body?.note); res.status(201); return out; }));
   r.post('/events/:id/rate', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id), b = req.body || {};
     const reg = ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', ev.id, u.id);
@@ -382,12 +393,17 @@ export function buildRouter(ctx) {
   }));
   r.patch('/host/events/:id', h((req) => { const ev = staffEvent(req, true); const out = E.updateEvent(ctx, ev, req.body || {}); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings, ignored_fields: out.ignored_fields }; }));
   r.post('/host/events/:id/publish', h((req) => { const ev = staffEvent(req, true); const out = E.publishEvent(ctx, ev, req.user.id); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings }; }));
-  r.post('/host/events/:id/cancel', h((req) => { const ev = staffEvent(req, true); const out = L.cancelEvent(ctx, ev.id, { reason: String(req.body?.reason || 'host_cancel').slice(0, 200), actor: req.user.id }); return { ...out, event: S.eventDetail(ctx, L.getEvent(ctx, ev.id), req.user) }; }));
+  r.post('/host/events/:id/cancel', h((req) => { const ev = staffEvent(req, true); const out = L.cancelEvent(ctx, ev.id, { reason: maskField(String(req.body?.reason || 'host_cancel').slice(0, 200), 'reason').text, actor: req.user.id }); return { ...out, event: S.eventDetail(ctx, L.getEvent(ctx, ev.id), req.user) }; }));
   r.post('/host/events/:id/postpone', h((req) => { const ev = staffEvent(req, true); const out = L.postponeEvent(ctx, ev.id, req.body?.starts_at, req.body?.ends_at); return { event: S.eventDetail(ctx, out, req.user) }; }));
-  r.post('/host/events/:id/complete', h((req) => { const ev = staffEvent(req, true); if (ctx.nowISO() < ev.starts_at) throw err(409, 'TOO_EARLY', 'Event has not started'); return { event: S.eventDetail(ctx, L.completeEvent(ctx, ev.id, { actor: req.user.id }), req.user) }; }));
+  r.post('/host/events/:id/complete', h((req) => { const ev = staffEvent(req, true); if (ctx.nowISO() < ev.ends_at) throw err(409, 'TOO_EARLY', 'You can mark the plan complete only after it ends'); return { event: S.eventDetail(ctx, L.completeEvent(ctx, ev.id, { actor: req.user.id }), req.user) }; }));
   r.post('/host/events/:id/clone', h((req) => { const ev = staffEvent(req, true); const n = E.cloneEvent(ctx, ev, req.body || {}); return { event: S.eventDetail(ctx, n, req.user) }; }));
   r.post('/host/events/:id/readmit', h((req) => { const ev = staffEvent(req); const uid = req.body?.user_id; if (!uid) throw err(400, 'VALIDATION', 'user_id required'); return { registration: S.regView(ctx, L.readmit(ctx, req.user, ev.id, uid), ev) }; }));
-  r.post('/host/events/:id/cohosts', h((req) => { const ev = staffEvent(req, true); E.addCohosts(ctx, ev.id, [req.body?.phone]); return { ok: true }; }));
+  r.post('/host/events/:id/cohosts', h((req) => { const ev = staffEvent(req, true); E.addCohosts(ctx, ev.id, [req.body?.phone], req.user.id); return { ok: true, invited: true }; })); // same answer whether or not the phone has an account
+  r.get('/host/events/:id/cohost-invites', h((req) => ({ invites: CH.listEventInvites(ctx, staffEvent(req, true)) })));
+  r.delete('/host/events/:id/cohost-invites/:inviteId', h((req) => CH.revokeInvite(ctx, staffEvent(req, true), req.params.inviteId)));
+  r.get('/me/cohost-invites', h((req) => ({ invites: CH.myInvites(ctx, need(req)) })));
+  r.post('/cohost-invites/:id/accept', h((req) => CH.acceptInvite(ctx, need(req), req.params.id)));
+  r.post('/cohost-invites/:id/decline', h((req) => CH.declineInvite(ctx, need(req), req.params.id)));
   r.get('/host/events/:id/roster', h((req) => {
     const ev = staffEvent(req);
     const rows = ctx.all(`SELECT r.*, u.name, u.gender, u.avatar, u.verified FROM registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.created_at`, ev.id);
@@ -411,10 +427,10 @@ export function buildRouter(ctx) {
     if (room && !room.archived) {
       const out = C.postMessage(ctx, room.id, u, { body, type: 'announcement', client_msg_id: req.body.client_msg_id });
       if (req.body.pin !== false && !out.duplicate) C.pinMessage(ctx, room.id, u, out.message.id);
-      for (const t of targets) L.notify(ctx, t.user_id, 'announcement', 'Host ka announcement', `${ev.title}: ${noteBody.slice(0, 140)}`, ev.id);
+      for (const t of targets) L.notify(ctx, t.user_id, 'announcement', 'Host announcement', `${ev.title}: ${noteBody.slice(0, 140)}`, ev.id);
       return { delivered_via: 'chat', message: out.message, notified: targets.length };
     }
-    for (const t of targets) L.notify(ctx, t.user_id, 'announcement', 'Host ka announcement', `${ev.title}: ${noteBody.slice(0, 140)}`, ev.id);
+    for (const t of targets) L.notify(ctx, t.user_id, 'announcement', 'Host announcement', `${ev.title}: ${noteBody.slice(0, 140)}`, ev.id);
     return { delivered_via: 'notifications', notified: targets.length };
   }));
   r.post('/host/events/:id/checkin', h((req) => { const ev = staffEvent(req); const o = L.checkIn(ctx, req.user, ev.id, req.body || {}); return { ...o, registration: S.regView(ctx, o.registration, ev) }; }));
@@ -467,11 +483,27 @@ export function buildRouter(ctx) {
     L.audit(ctx, a.id, 'report.resolve', 'report', rep.id, { action });
     return { ok: true };
   }));
+  r.get('/admin/attendance-claims', h((req) => {
+    needAdmin(req); const st = req.query.status || 'open';
+    const rows = ctx.all('SELECT * FROM attendance_claims WHERE status=? ORDER BY created_at DESC LIMIT 200', st);
+    return { claims: rows.map((c) => ({ id: c.id, event_id: c.event_id, event_title: L.getEvent(ctx, c.event_id)?.title, registration_id: c.registration_id, user: { id: c.user_id, first_name: firstName(L.getUser(ctx, c.user_id)?.name) }, note: c.note, status: c.status, created_at: c.created_at,
+      deposit_held_paise: pay.heldForReg(ctx, c.registration_id) })) };
+  }));
+  r.post('/admin/attendance-claims/:id/resolve', h((req) => L.resolveAttendanceClaim(ctx, needAdmin(req), req.params.id, req.body?.action)));
+  const adminUserView = (u) => ({ ...S.publicUser(u), gender_verified: !!u.gender_verified, is_admin: !!u.is_admin, city_id: u.city_id, created_at: u.created_at });
+  r.get('/admin/users/:id', h((req) => { needAdmin(req); const t = L.getUser(ctx, req.params.id); if (!t) throw err(404, 'NOT_FOUND', 'User not found'); return { user: adminUserView(t) }; }));
+  // mock identity/gender verification (a real KYC provider would call this)
+  r.post('/admin/users/:id/verify-gender', h((req) => {
+    const a = needAdmin(req), t = L.getUser(ctx, req.params.id); if (!t) throw err(404, 'NOT_FOUND', 'User not found');
+    const v = req.body?.verified !== false;
+    ctx.run('UPDATE users SET gender_verified=? WHERE id=?', v ? 1 : 0, t.id); L.audit(ctx, a.id, 'user.gender_verified', 'user', t.id, { verified: v });
+    return { user: adminUserView(L.getUser(ctx, t.id)) };
+  }));
   r.patch('/admin/users/:id', h((req) => {
     const a = needAdmin(req), t = L.getUser(ctx, req.params.id); if (!t) throw err(404, 'NOT_FOUND', 'User not found');
     const g = req.body?.gender; if (!['female', 'male', 'other'].includes(g)) throw err(400, 'VALIDATION', 'gender must be female|male|other');
     ctx.run('UPDATE users SET gender=? WHERE id=?', g, t.id); L.audit(ctx, a.id, 'user.gender', 'user', t.id, { from: t.gender, to: g });
-    return { user: S.publicUser(L.getUser(ctx, t.id)) };
+    return { user: adminUserView(L.getUser(ctx, t.id)) };
   }));
   r.get('/admin/hosts', h((req) => { needAdmin(req); return { hosts: ctx.all('SELECT id FROM hosts ORDER BY created_at').map((x) => S.hostSummary(ctx, x.id)) }; }));
   r.post('/admin/hosts/:id/verify', h((req) => {
@@ -495,7 +527,7 @@ export function buildRouter(ctx) {
       if (added >= n) break;
       const cur = L.getEvent(ctx, ev.id); if (!['published', 'confirmed'].includes(cur.status)) break;
       try {
-        const out = L.registerInterest(ctx, u, ev.id, { state: 'sure' });
+        const out = L.registerInterest(ctx, u, ev.id, { state: 'sure', bypassVisibility: true });
         if (out.paymentOrder) L.handleWebhook(ctx, { idempotency_key: 'dev:' + out.paymentOrder.order_id, order_id: out.paymentOrder.order_id, outcome: 'success' });
         if (L.getReg(ctx, out.registration.id).state === 'sure') added++;
       } catch (e) { if (!(e.status && e.status < 500)) throw e; }

@@ -161,3 +161,124 @@ Errors still `{error:{code,message}}`. Everything below is additive unless marke
 
 ## Seed refresh (`npm run seed`)
 31 events: adds a women-only pottery circle (Indiranagar), a women-friendly pottery (Jubilee Hills), three introvert-friendly Hyderabad plans (`no-icebreakers`), a 2-day Warangal multi-day (`event_sessions`), and a 3-occurrence weekly series "Indiranagar Sunday Sketch Club" (shared `series_id`).
+
+## Round 4 (security)
+Contract changes from the independent security review. Frontend: please adapt to the items marked **BREAKING**.
+
+### H1 Deposit safety (no-show / forfeiture)
+- **BREAKING** `POST /host/events/:id/complete` -> 409 `TOO_EARLY` until `ends_at` (was: `starts_at`).
+- Completing an event where >=1 person was `sure` but **nobody was checked in** is treated as "host did not run check-in": every sure registration becomes `refunded` with a full refund, host `reliability_score` -10, audit `event.no_checkin_refund_all`. No deposit is forfeited.
+- If >=1 check-in happened: not-checked-in people become `no_show` and their deposit stays **held** until the dispute window closes (`ends_at + 24h`, simulated-clock aware); the sweeper then forfeits it to the host. `no_show_rule:'refund'` still refunds immediately.
+- `regView` for `no_show` registrations adds `dispute:{window_ends_at, can_claim, claim_status:null|'open'|'accepted'|'rejected'}`; `deposit_held_paise` is non-zero during the window. Notification `no_show` now says the deposit is held for 24h.
+- New `POST /events/:id/attended-claim {note?}` (auth, own `no_show` registration, inside window) -> 201 `{claim:{id,status:'open'}}`; 409 `DISPUTE_WINDOW_CLOSED`, 409 `NOT_NO_SHOW`, 409 `DUPLICATE_CLAIM`. Notifies all admins; the deposit is not forfeited while a claim is open.
+- New admin endpoints: `GET /admin/attendance-claims?status=open` -> `{claims:[{id,event_id,event_title,user:{id,first_name},note,status,created_at}]}`; `POST /admin/attendance-claims/:id/resolve {action:'accept'|'reject'}`. accept = full deposit refund and registration becomes `attended`; reject = stays `no_show` (forfeits at window end).
+
+### H2/H3/L6 Production startup + payments
+- `NODE_ENV=production` now **refuses to start** (exit 1, message on stderr) if: `OTP_CODE` is set; `SEED_DEMO=1`; mock payments are on (`MOCK_PAYMENTS!=0`) and `MOCK_WEBHOOK_SECRET` is unset; or `PUBLIC_URL` is not an https URL. In production demo seeding is off by default (`SEED_DEMO` must not be 1) and any pre-existing demo admin is demoted. Admins bootstrap only via `ADMIN_PHONES=9876543210,...` (comma separated, applied at start and at login/signup).
+- `POST /payments/:orderId/mock-pay` -> 404 `NOT_FOUND` unless the active provider is mock AND not production AND `MOCK_PAYMENTS!=0`. `/webhooks/mock` is also disabled by `MOCK_PAYMENTS=0`.
+- Links (share url, og meta, canonical) are built from `PUBLIC_URL` only. Without it (dev/tests) they use `http://localhost:<server port>`; the `Host` header is never trusted.
+
+### M1/M2/M3 Auth
+- Rate limiter resolves the session first: valid token -> bucket per user, missing/invalid token -> per IP (set `TRUST_PROXY`). Memory is bounded.
+- OTP verify failures are counted per (phone, IP): 5 -> 429 `OTP_LOCKED`. In addition a per-phone global soft cap: after 10 failures in 10 minutes verify answers 429 `OTP_DELAYED` with `Retry-After` (exponential backoff, max 5 min) instead of locking. OTP sends are also limited per IP.
+- **BREAKING** `POST /auth/otp` -> `{sent:true, dev_otp?}`; `is_new_user` is **removed** (identical for new/existing). Whether a profile is needed is only revealed by `POST /auth/verify` (`new_user:true, needs_profile:true`).
+- Sessions expire after 30 days of inactivity (sliding) -> 401 `AUTH_REQUIRED`. New `POST /auth/logout-all` -> `{ok:true, revoked:n}` ends every session of the user.
+
+### M3/M4 Co-hosts (invite + accept)
+- **BREAKING** `POST /host/events/:id/cohosts {phone}` (and `cohost_phones[]` on create/patch) no longer adds anyone directly and no longer errors for unknown numbers: it always answers `{ok:true, invited:true}` (identical whether or not the phone has an account). An invite is stored for 7 days; an existing user gets a `cohost_invite` notification (`data:{invite_id, event_id}`), a new user sees it right after signing up.
+- `GET /me/cohost-invites` -> `{invites:[{id, event:{id,title,starts_at,area}, host_name, expires_at}]}` (pending, unexpired only). `POST /cohost-invites/:id/accept` -> `{ok:true, event_id}` (only then does the person gain host tools, roster, chat). `POST /cohost-invites/:id/decline`. 404 `INVITE_NOT_FOUND`, 410 `INVITE_EXPIRED`.
+- Owner: `GET /host/events/:id/cohost-invites` -> `{invites:[{id, phone_masked, status:'pending'|'accepted'|'declined'|'expired', expires_at}]}`; `DELETE /host/events/:id/cohost-invites/:inviteId` revokes (and removes an accepted co-host).
+
+### M5/M6/M8/L1/L7/L8 Events
+- Unlisted events (`visibility:'unlisted'`) now require the share token `?t=` (or a body field `share_token` on POST interest) for **every** by-slug/id route (detail, share, interest, confirm, og, /e/:slug) unless you are staff or already registered -> 404 `EVENT_NOT_FOUND`. New slugs have a 96-bit random suffix.
+- **BREAKING** `eventDetail.roster[]` entries are now `{first_name, avatar, verified, state, seats}`: no `id`, no `gender`. Non-members get `first_name` as an initial (`"R."`); sure/attended members and staff get the first name. Aggregate `gender_split` stays.
+- **BREAKING** event card/detail `lat`/`lng` are rounded to 2 decimals (~1 km) for everyone except staff/admin, and for sure/attended members only when the pin is a preset area (custom pins are always rounded for non-staff). `distance_km` and radius filtering use the rounded value for custom pins. Exact place is `meeting_point` + `maps_link` for confirmed members.
+- `maps_link` must be `https://` on google.com/maps, maps.google.com, maps.app.goo.gl, goo.gl/maps, openstreetmap.org, maps.apple.com -> else 400 `BAD_MAPS_LINK`.
+- `cover.gradient` must be two `#RRGGBB` colours -> else 400 `VALIDATION`. Emoji is stripped of markup chars. (`web/src/assets/covers.js` and any place that puts `cover.gradient` into a `style`/SVG should treat values as untrusted; the server now guarantees hex for new writes and `seo.js` re-validates for legacy rows.)
+- `photos[]` must be `/uploads/...` files uploaded by this host (external https URLs -> 400 `VALIDATION`).
+- URLs are stripped from event titles (`warnings: URL_REMOVED`) and from notification text/variables.
+- Masking now also covers `users.name` (signup + PATCH /me), `area`, `meeting_point`, `venue_name`, itinerary, inclusions/exclusions/vibe_tags/icebreakers, host names, `cancel_reason`, trusted-contact names. `emergency_contact` (staff only) is masked for links/UPI/email but phone numbers are kept (that is its purpose).
+- Uploads: max 20 files and 40 MB per host (429 `UPLOAD_LIMIT`); unused uploads older than 24h are cleaned up.
+
+### M6b Verified-gender women-only
+- `users.gender_verified` (0/1). Admin: `POST /admin/users/:id/verify-gender {verified:true|false}` (mock verification) and `GET /admin/users/:id`; `/me` includes `gender_verified`.
+- Event option `require_verified_gender:true` (only with `gender_rule:'women_only'`, locked after publish). Joining without verification -> 403 `GENDER_NOT_VERIFIED`. Event detail/card expose `require_verified_gender`.
+
+### Round 4 additions: frontend requests
+- Compression: responses of text-like types (JSON, JS, CSS, HTML, SVG) are brotli/gzip compressed (`Accept-Encoding`), `Vary: Accept-Encoding` always set; bodies under 1 KB and images are left alone. Static `/assets/*` get `Cache-Control: public, max-age=31536000, immutable`; html shell / `sw.js` / manifest are `no-cache`.
+- `Permissions-Policy` is now `geolocation=(self), camera=(self), microphone=(), payment=(self)` (camera for QR check-in).
+- Notifications: stored/rendered in English for `en` (and te/kn fallback) users; Hinglish titles only for `hi-Latn` users. Old rows written with Hinglish titles are mapped back to English at read time for non-Hinglish users.
+- `eventDetail.roster[]` also has `initial` (last-name initial or `null`) and `disambiguator` (`'A'|'B'|...` only when two people share first name + initial, else `null`). Still no ids or gender.
+- Event cards/details and `GET /host/events` items carry `status_label`: `Draft|Open|Confirmed|Full|Happening now|Completed|Cancelled`.
+- Webhook (L9): 5 bad `X-Mock-Secret` attempts from an IP in 10 min -> 429 `WEBHOOK_THROTTLED` (Retry-After 600).
+- Not done / notes: no "host evidence" mechanism for forfeitures (rule is: >=1 check-in, otherwise everyone is refunded); `emergency_contact` keeps phone numbers on purpose.
+
+---------------------------------------------------------------------------------------------------
+# Round 5 (growth & retention) — frontend: read this
+All additive unless marked CHANGED. Errors still `{error:{code,message}}`. New code lives in `server/r5/*.js` and is mounted by `routes.js`. Everything demo-seeded is labelled `demo:true`. Core rules unchanged: no DMs, no public attendee ratings/leaderboards, no cash referrals/credits, no fake urgency, metrics count only attended/repeat-attended.
+
+## 1. Bring-one link
+- `POST /events/:id/invite-friend` (auth; caller must be `sure`, not themselves a guest) -> `{url, token, invite:{id, redeemed}}`. `url = <PUBLIC_URL>/e/<slug>?inv=<token>` (unlisted events also carry `&t=`). Cap 1 guest per member (re-calling returns the same unredeemed link; 409 `INVITE_LIMIT` once redeemed). 403 `GUEST_CANNOT_INVITE` if you came via someone's invite, 403 `NOT_SURE` otherwise.
+- `GET /events/:idOrSlug?inv=<token>` (no login needed) adds `invite:{valid, inviter_first_name, can_join, reason}`. A valid token also lets the guest open an *unlisted* event.
+- `POST /events/:id/interest` accepts `invite_token` (or `?inv=`): the new registration records `invited_by` + `pair_id`; response adds `invite:{applied, reason}`. Women-only gender rule still applies (403 `WOMEN_ONLY`). An invalid token never blocks joining.
+- Event detail adds `came_with_friend_count` (aggregate only, no identities).
+- `GET /host/events/:id/invite-stats` and `GET /host/growth-metrics` -> `{invites:{sent, joined_maybe, joined_sure, attended, sure_seats_from_invites_pct}}`. `GET /admin/growth-metrics` platform-wide.
+
+## 2. Plan Requests (demand board)
+- `POST /requests {title, category?, city_id, area?, lat?, lng?, radius_km?, when_window:{kind:'weekend'|'weekday_evening'|'weekday'|'any'|'dates', from?, to?}, max_price (rupees), note?}` -> 201 `{request}`. Title/area/note are masked. lat/lng are stored rounded to 2 dp. Limit 3 open per user per 7 days (429 `REQUEST_LIMIT`). The creator counts as the first +1.
+- `GET /requests?city=&category=&area=` -> `{requests:[view], count}` sorted by `plus_count` desc. View: `{id,title,category,city_id,area,lat,lng,radius_km,when_window,max_price_paise,note,plus_count,i_plusone,mine,status:'open'|'fulfilled',expires_at,created_at,fulfilled_event:{slug,title}|null,demo}`. No requester identity or contact info is ever returned.
+- `POST /requests/:id/plusone` / `DELETE /requests/:id/plusone` (one per user; withdraw anytime). `POST /requests/:id/report {reason}` (3 distinct reports auto-hide).
+- Hosts (any host profile): `GET /host/requests?city=` (adds `demand:{plus_count}`), `POST /host/requests/:id/fulfil {starts_at, ends_at?, min_seats?, max_seats?, price_paise?}` -> `{event (draft, pre-filled), request}`; 409 `REQUEST_NOT_OPEN`. When that draft is **published** every +1 user gets a `request_fulfilled` notification (`data:{event_id, request_id}`); they are NOT auto-joined. They join with `POST /requests/:id/accept` -> registers a **Maybe** (same flow as `/interest`).
+- Requests expire 30 days after creation (sim clock; sweeper). Admin: `GET /admin/requests?status=reported|hidden|open`, `POST /admin/requests/:id/hide {hidden:true|false}`.
+
+## 3. Series / recurring
+- `POST /host/series {freq:'weekly'|'fortnightly', count:2..8, auto_confirm?:bool, ...event fields (starts_at = first occurrence)}` -> 201 `{series, events[]}` (each a real draft event with `series_id`, `series_index`, `auto_publish_at = starts_at - 7d`). `GET /host/series`, `GET /series/:id` (public: published occurrences + `holds_available`).
+- At `auto_publish_at` the sweeper notifies the host (`series_confirm`, `data:{event_id}`); event `series_state:'awaiting_confirm'`. Host one-tap `POST /host/events/:id/series-confirm` publishes it (or `series-skip` cancels the draft). With `auto_confirm:true` the sweeper publishes directly.
+- `POST /series/:id/hold {count?:1..4}` ("Hold my spot for next 4") creates **Maybes** for the next published occurrences (and for later ones as they publish); max 4 held future occurrences per user (409 `HOLD_LIMIT`). `DELETE /series/:id/hold` releases. `GET /me/holds`. 48h before each held occurrence the user gets `series_reconfirm` (still a Maybe: pay/confirm as usual, deposit logic unchanged).
+- `POST /host/events/:id/run-again {starts_at, publish?:bool}` (completed events): clones; on publish the last attendees get a 24h **priority window** (`priority_until` on card/detail; others get 403 `PRIORITY_WINDOW` until then) and a `run_again` notification.
+- Templates: `POST /host/events/:id/save-template {name}`, `GET /host/templates`, `POST /host/templates/:id/create-event {starts_at, ends_at?}` -> draft, `DELETE /host/templates/:id`.
+
+## 4. Crews
+- After `POST /events/:id/would-meet-again`, when 3-8 attendees of that completed event all mutually picked each other (greedy clique; blocked pairs excluded; people already at 3 crews skipped) each gets a `crew_offer` notification (`data:{crew_id}`).
+- `GET /me/crews` -> `{crews:[{id,name,my_state:'invited'|'member',members:[{first_name,initial,avatar,state}],room_id|null,origin:{event_title}}], invites_count}`. `POST /crews/:id/accept {name?}` (editable name, masked), `POST /crews/:id/decline`, `POST /crews/:id/leave`, `PATCH /crews/:id {name}`. Max 3 crews per user (409 `CREW_LIMIT`).
+- Crew chat: one persistent room per crew (`GET /rooms` lists it; `kind:'crew'`, `event_id:null`, never archived, no host). Same endpoints: messages, mute, leave, report, block, masking. `POST /crews/:id/propose-plan {title,city_id,...request fields}` creates a plan request and posts a system line in the crew chat. `POST /crews/:id/invite-to-event {event_id}` notifies the other members (`crew_event_invite`).
+- Admin: `GET /admin/crews`, `POST /admin/crews/:id/dissolve`.
+
+## 5. Host follow & regulars
+- `POST /hosts/:handle/follow/preferences {broadcasts?:bool, first_look?:bool}` (unsubscribe respected).
+- `GET /host/followers-summary` -> `{followers, regulars, broadcast_opt_out, first_look_followers, regular_first_names:[{first_name, events_attended}]}` (first names only for regulars who attended this host's events).
+- `POST /host/events/:id/same-again {early_access?:bool}` -> `{notified}`: notifies followers who attended >=1 of this host's events (and have broadcasts on). Max 1 broadcast per event (409 `BROADCAST_LIMIT`). With `early_access:true` the event is visible/joinable by followers only for 24h (`early_access_until`); everyone else gets 404 until then.
+
+## 6. Familiar faces
+- `GET /events/:id` for a logged-in non-staff viewer adds `familiar_count` (people on the roster you've attended another event with; blocks excluded; `null` when hidden), `familiar_hidden:bool`, `first_timers_count`. `PATCH /me {prefs:{hide_familiar:true}}` hides it; for women-only events it is opt-in via `prefs.show_familiar_women_only:true`.
+
+## 7. Communities
+- `GET /communities?city=` -> `{communities:[{slug,name,kind,city_id,area,description,member_count,upcoming_count,joined,demo}]}`; `GET /communities/:slug` -> `{community, events[cards], share:{url, meta:{title,description,url,image}}}`; `POST|DELETE /communities/:slug/join`. Events accept `community_ids:[slug]` (create/patch); cards show `communities:[{slug,name}]`. SPA route `/c/:slug` has og meta.
+
+## 8. Festival / seasonal shelves
+- `server/data/calendar.json` (dates for 2026 + 2027; lunar ones flagged `approx`). `GET /shelves?city=&include_empty=1` -> `{season, shelves:[{slug,name,kind,status:'active'|'upcoming',starts_on,ends_on,weeks_away,description,approx,events[]}]}`. Events carry `collection:[slug]` (create/patch).
+- `GET /host/nudges` -> `{nudges:[{id,kind,text,cta}]}` (rule based, real data only).
+
+## 9. Weekday micro-plans
+- Events: `duration_min` (<=120 with `micro_plan:true`; `ends_at` may be omitted when `duration_min` is sent), `office_zone` (string tag). `GET /events` filters: `micro_plan=1`, `after=18:00&before=21:00` (IST start time), `weekday=1` (Mon-Fri only; `weekday=mon,tue` for named days), `office_zone=`, `community=<slug>`, `collection=<slug>`, `women_hosted=1`.
+
+## 10. Reliability
+- `host_summary.reliability` and `card.host.reliability`: `{is_new, label:'New host'|'Reliable'|..., events_run, held_pct|null, show_up_pct|null, sample}`; real data only, `is_new:true` below 5 events. Host roster members add `attendee_reliability:'reliable'|'new'|'flaky'|null` ONLY on approval-required events (never to attendees).
+
+## 11. Smart paste
+- `POST /host/events/import-text {text}` -> `{parser:'rule-based-demo', draft, missing[], confidence:{field:0..1}, masked, candidates}`. Price/min seats are never guessed (in `missing`). `LLM_PROVIDER` env interface stub in `server/r5/llm_provider.js` (off).
+
+## 12. Invite card
+- `GET /events/:slug/card` -> `{title, starts_at, when_text, area, sure, min, needed, needed_text, price_text, host_name, cover, url, ref, png:{available:false}}`. No PNG rasteriser (WhatsApp ignores SVG og:image; mocked).
+
+## 13-20 Addendum
+- 13 `GET /rooms/:id/catchup` -> `{bullets:[{kind,text}], new_messages, generated:'rule-based'}` (members only; only that room's data).
+- 14 `POST /host/events/lint {draft}` -> `{warnings:[{code,severity:'nudge',field,message}], blocked:false}`; server also flags events (`GET /admin/flagged-events`, `POST /admin/flagged-events/:id/dismiss`).
+- 15 `GET /events?nl=quiet+beginner+near+Indiranagar+under+500` -> adds `applied_filters:[{key,value,label}]`, `nl:{query, unmatched[]}`; explicit params override.
+- 16 `POST /events/:id/thanks {to_user_id|host:true, sticker:'chai'|'haldi'|'rangoli', reveal?:bool}` (attended only, 409 `ALREADY_THANKED`); `GET /me/thanks` private counts (sender only shown if `reveal`). No public counts.
+- 17 `GET /me/memories`; album: `POST /events/:id/album` (raw image body, attended only, max 3/user/event), `GET /events/:id/album` (attendees only), `DELETE /album/photos/:id`, `POST /album/photos/:id/report`.
+- 18 `GET /events/:id/translate?lang=hi|te|kn` -> mock provider (`demo_translation:true`, cached in `translations`); refund/safety lines come from approved templates, never machine-translated.
+- 19 cards/detail add `season` ('monsoon'|'winter'|'sankranti'|'ugadi'|'diwali'|'bonalu'|'none', from sim clock) and `event_season`.
+- 20 cards add `women_hosted:true|false` + `women_hosted_basis:'self_declared'`; filter `?women_hosted=1`. Needs host tier T2 + host self-declared female.
+
+(Skipped / caveats are listed at the end of this section by the backend engineer.)

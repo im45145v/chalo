@@ -33,11 +33,23 @@ export function ageFromDob(dob, nowMs) {
 import { maskSensitive } from '../shared/mask.js';
 export { maskSensitive };
 /** Mask a public string field; returns {text, warning|null}. */
-export function maskField(text, field) {
+export function maskField(text, field, opts) {
   if (text == null) return { text, warning: null };
-  const r = maskSensitive(String(text));
+  const r = maskSensitive(String(text), opts);
   return { text: r.text, warning: r.masked ? { code: 'CONTACT_MASKED', field, message: 'Phone numbers, UPI ids and chat links are hidden to keep everyone safe. Members talk in the Chalo group chat once they join.' } : null };
 }
+/** Only https links to the big map services are allowed as maps_link. Returns the normalised URL or null. */
+export function safeMapsLink(v) {
+  if (typeof v !== 'string' || v.length > 600) return null;
+  let u; try { u = new URL(v.trim()); } catch { return null; }
+  if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return null;
+  const h = u.hostname.toLowerCase(), p = u.pathname;
+  const ok = ['maps.google.com', 'maps.app.goo.gl', 'openstreetmap.org', 'www.openstreetmap.org', 'maps.apple.com'].includes(h)
+    || ((h === 'google.com' || h === 'www.google.com') && (p === '/maps' || p.startsWith('/maps/')))
+    || (h === 'goo.gl' && (p === '/maps' || p.startsWith('/maps/')));
+  return ok ? u.href : null;
+}
+export { stripUrls } from '../shared/mask.js';
 export function maskPhone(p) { return p ? p.slice(0, 3) + ' •••••• ' + p.slice(-2) : null; }
 
 export function haversineKm(lat1, lng1, lat2, lng2) {

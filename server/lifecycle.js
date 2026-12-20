@@ -4,6 +4,8 @@ import { err, uuid, token, jparse, inr, firstName, HOUR, ageFromDob, istWhen } f
 import * as pay from './payments.js';
 import { queueOutbound } from './outbound.js';
 import { renderNotification } from '../shared/i18n.js';
+import { stripUrls } from '../shared/mask.js';
+import crypto from 'node:crypto';
 
 export const OPEN_EVENT = ['published', 'confirmed', 'full'];
 export const ACTIVE_REG = ['maybe', 'sure', 'waitlist', 'pending_approval'];
@@ -24,7 +26,8 @@ export const REG_TRANSITIONS = {
   waitlist: ['sure', 'cancelled'],
   sure: ['attended', 'no_show', 'cancelled', 'refunded'],
   cancelled: ['maybe', 'pending_approval', 'waitlist'],
-  rejected: [], attended: [], no_show: [], refunded: [],
+  no_show: ['attended'], // only via an admin-accepted "I attended" claim
+  rejected: [], attended: [], refunded: [],
 };
 export const canEventTransition = (from, to) => (EVENT_TRANSITIONS[from] || []).includes(to);
 export const canRegTransition = (from, to) => (REG_TRANSITIONS[from] || []).includes(to);
@@ -45,7 +48,9 @@ const mustEvent = (ctx, id) => { const e = getEvent(ctx, id); if (!e) throw err(
 export function audit(ctx, actor, action, type, id, meta) {
   ctx.run('INSERT INTO audit_log(actor,action,target_type,target_id,meta,created_at) VALUES (?,?,?,?,?,?)', actor, action, type, id, meta ? JSON.stringify(meta) : null, ctx.nowISO());
 }
+const cleanVars = (vars) => (vars ? Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, typeof v === 'string' ? stripUrls(v) : v])) : vars);
 function insertNotification(ctx, userId, type, title, body, eventId, data, template, vars) {
+  title = title == null ? title : stripUrls(title); body = body == null ? body : stripUrls(body); vars = cleanVars(vars); // no links in notifications, ever
   const id = uuid();
   const user = getUser(ctx, userId);
   const channels = queueOutbound(ctx, user, id, type, vars || null);
@@ -58,6 +63,7 @@ export function notify(ctx, userId, type, title, body, eventId, data) {
 }
 /** Templated notification: English is stored, other locales are rendered at read time from (type, vars). */
 export function notifyT(ctx, userId, type, vars, eventId, data) {
+  vars = cleanVars(vars);
   const r = renderNotification(type, 'en', vars);
   return insertNotification(ctx, userId, type, r.title, r.body, eventId, data, type, vars);
 }
@@ -118,6 +124,26 @@ export function isStaff(ctx, ev, userId) {
 }
 export const isOwner = (ctx, ev, userId) => !!userId && hostUserId(ctx, ev) === userId;
 
+const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+/** Single visibility rule for every by-id/by-slug event route. Drafts: staff/admin only. Unlisted: share token, staff/admin, or someone already registered. */
+export function canView(ctx, ev, user, shareToken) {
+  const privileged = !!user && (!!user.is_admin || isStaff(ctx, ev, user.id));
+  if (ev.status === 'draft') return privileged;
+  // early access (same-again broadcast): followers of the host only, until early_access_until
+  if (ev.early_access_until && ev.early_access_until > ctx.nowISO() && !privileged) {
+    const follower = !!user && !!ctx.get('SELECT 1 x FROM host_follows WHERE host_id=? AND user_id=?', ev.host_id, user.id);
+    const registered = !!user && !!ctx.get('SELECT 1 x FROM registrations WHERE event_id=? AND user_id=?', ev.id, user.id);
+    if (!follower && !registered) return false;
+  }
+  if (ev.visibility !== 'unlisted') return true;
+  if (typeof shareToken === 'string' && ev.share_token && safeEq(shareToken, ev.share_token)) return true;
+  if (typeof shareToken === 'string' && shareToken && ctx.get('SELECT 1 x FROM invites WHERE event_id=? AND token=?', ev.id, shareToken)) return true; // bring-one invite link
+  return privileged || (!!user && !!ctx.get('SELECT 1 x FROM registrations WHERE event_id=? AND user_id=?', ev.id, user.id));
+}
+export function assertCanView(ctx, ev, user, shareToken) {
+  if (!canView(ctx, ev, user, shareToken)) throw err(404, 'EVENT_NOT_FOUND', 'Event not found');
+}
+
 // ---------- chat helpers (system side) ----------
 export function sysMsg(ctx, roomId, body) {
   ctx.run(`INSERT INTO messages(id,room_id,user_id,type,body,created_at) VALUES (?,?,NULL,'system',?,?)`, uuid(), roomId, body, ctx.nowISO());
@@ -134,7 +160,7 @@ export function ensureRoom(ctx, ev) {
   for (const r of sures) add(r.user_id, 'member');
   sysMsg(ctx, id, 'Squad ready hai! Chat khul gayi.');
   for (const r of sures) notifyT(ctx, r.user_id, 'chat_open', { event: ev.title }, ev.id, { room_id: id });
-  notify(ctx, hostUserId(ctx, ev), 'event_confirmed', 'Plan pakka ho gaya!', `${ev.title} has enough sure members and is confirmed. The group chat is open.`, ev.id, { room_id: id });
+  notify(ctx, hostUserId(ctx, ev), 'event_confirmed', 'Plan confirmed!', `${ev.title} has enough sure members and is confirmed. The group chat is open.`, ev.id, { room_id: id });
   return ctx.get('SELECT * FROM chat_rooms WHERE id=?', id);
 }
 function addToRoom(ctx, ev, userId) {
@@ -209,7 +235,10 @@ function checkConfirmWindow(ctx, evId) {
 // ---------- joining ----------
 function eligibility(ctx, ev, user) {
   if (isStaff(ctx, ev, user.id)) throw err(403, 'HOST_CANNOT_JOIN', 'Hosts cannot join their own event');
+  if (ev.priority_until && ev.priority_until > ctx.nowISO() && !ctx.get('SELECT 1 x FROM event_priority WHERE event_id=? AND user_id=?', ev.id, user.id))
+    throw err(403, 'PRIORITY_WINDOW', 'The host opened this plan to last time\'s group first. It opens to everyone at ' + ev.priority_until + '.', { priority_until: ev.priority_until });
   if (ev.gender_rule === 'women_only' && user.gender !== 'female') throw err(403, 'WOMEN_ONLY', 'This plan is for women only');
+  if (ev.gender_rule === 'women_only' && ev.require_verified_gender && !user.gender_verified) throw err(403, 'GENDER_NOT_VERIFIED', 'This plan only accepts members whose gender Chalo has verified. Ask support to verify your profile.');
   if (ev.age_min && user.dob) { const a = ageFromDob(user.dob, ctx.nowMs()); if (a != null && a < ev.age_min) throw err(403, 'AGE_RESTRICTED', `Minimum age is ${ev.age_min}`); }
 }
 function genderCapOk(ctx, ev, user, seats, excludeRegId) {
@@ -219,7 +248,7 @@ function genderCapOk(ctx, ev, user, seats, excludeRegId) {
   return men + seats <= Math.floor(ev.max_seats * ev.max_pct_men / 100);
 }
 
-export function registerInterest(ctx, user, eventId, { state = 'maybe', seats = 1, answers = null, buddy_opt_in = false } = {}) {
+export function registerInterest(ctx, user, eventId, { state = 'maybe', seats = 1, answers = null, buddy_opt_in = false, shareToken = null, bypassVisibility = false } = {}) {
   if (!['maybe', 'sure'].includes(state)) throw err(400, 'BAD_STATE', 'state must be maybe or sure');
   if (seats == null || seats === '') seats = 1;
   if (typeof seats === 'string' && /^\d+$/.test(seats)) seats = Number(seats);
@@ -228,6 +257,7 @@ export function registerInterest(ctx, user, eventId, { state = 'maybe', seats = 
   if (seats > 4) throw err(400, 'VALIDATION', 'You can book at most 4 seats at a time');
   return tx(ctx, () => {
     const ev = mustEvent(ctx, eventId);
+    if (!bypassVisibility) assertCanView(ctx, ev, user, shareToken);
     if (ev.status === 'cancelled') throw err(409, 'EVENT_CANCELLED', 'This plan was cancelled');
     if (!OPEN_EVENT.includes(ev.status)) throw err(409, 'EVENT_NOT_OPEN', 'This plan is not open for joining');
     if (ev.starts_at <= ctx.nowISO()) throw err(409, 'EVENT_STARTED', 'This plan has already started');
@@ -268,9 +298,10 @@ function finish(ctx, ev, reg, out) {
   return { registration: getReg(ctx, reg.id), event_status: getEvent(ctx, ev.id).status, ...out };
 }
 
-export function confirmRegistration(ctx, user, eventId) {
+export function confirmRegistration(ctx, user, eventId, { shareToken = null } = {}) {
   return tx(ctx, () => {
     const ev = mustEvent(ctx, eventId);
+    assertCanView(ctx, ev, user, shareToken);
     if (ev.status === 'cancelled') throw err(409, 'EVENT_CANCELLED', 'This plan was cancelled');
     if (!OPEN_EVENT.includes(ev.status)) throw err(409, 'EVENT_NOT_OPEN', 'This plan is not open');
     const reg = ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', ev.id, user.id);
@@ -323,7 +354,7 @@ export function handleWebhook(ctx, payload) {
     if (p.status !== 'created') return { ignored: true, payment: p };
     if (w.outcome === 'fail') {
       ctx.run(`UPDATE payments SET status='failed' WHERE id=?`, p.id);
-      notify(ctx, p.user_id, 'payment_failed', 'Payment fail ho gaya', 'No money was taken from you. Please try again.', p.event_id);
+      notify(ctx, p.user_id, 'payment_failed', 'Payment failed', 'No money was taken from you. Please try again.', p.event_id);
       return { payment: ctx.get('SELECT * FROM payments WHERE id=?', p.id), outcome: 'fail' };
     }
     pay.capture(ctx, p);
@@ -402,12 +433,12 @@ export function approveRegistration(ctx, staffUser, regId, approve) {
     if (approve) {
       eligibility(ctx, ev, getUser(ctx, reg.user_id));
       const r = transitionReg(ctx, reg, 'maybe');
-      notify(ctx, reg.user_id, 'approved', 'Host ne approve kiya! Ab confirm karo.', `${ev.title}: the host approved you. Tap Confirm to lock your seat.`, ev.id);
+      notify(ctx, reg.user_id, 'approved', 'Host approved you! Now confirm.', `${ev.title}: the host approved you. Tap Confirm to lock your seat.`, ev.id);
       checkConfirmWindow(ctx, ev.id);
       return getReg(ctx, r.id);
     }
     const r = transitionReg(ctx, reg, 'rejected');
-    notify(ctx, reg.user_id, 'rejected', 'Is plan mein jagah nahi mili', `The host could not fit you into ${ev.title} this time. There are plenty more plans on Chalo.`, ev.id);
+    notify(ctx, reg.user_id, 'rejected', 'No spot in this plan', `The host could not fit you into ${ev.title} this time. There are plenty more plans on Chalo.`, ev.id);
     return r;
   });
 }
@@ -500,10 +531,14 @@ export function checkIn(ctx, staffUser, eventId, { qr_token, registration_id }) 
     if (reg.state !== 'sure') throw err(409, 'NOT_SURE', `Registration is ${reg.state}, not sure`);
     const r = pay.settleDeposit(ctx, reg.id, 100, 'checked_in');
     const upd = transitionReg(ctx, reg, 'attended', { checked_in_at: ctx.nowISO() });
-    if (r.refunded_paise > 0) notify(ctx, reg.user_id, 'checkin_refund', `Deposit wapas: ${inr(r.refunded_paise)} aapke UPI mein.`, `Checked in to ${ev.title}. Your ${inr(r.refunded_paise)} deposit is on its way back to your UPI account.`, ev.id);
+    if (r.refunded_paise > 0) notify(ctx, reg.user_id, 'checkin_refund', `Deposit refunded: ${inr(r.refunded_paise)} to your UPI account.`, `Checked in to ${ev.title}. Your ${inr(r.refunded_paise)} deposit is on its way back to your UPI account.`, ev.id);
     return { registration: upd, refunded_paise: r.refunded_paise, deposit_refunded_paise: r.refunded_paise, name: firstName(getUser(ctx, reg.user_id).name) };
   });
 }
+
+// Forfeited deposits only become final after a dispute window (ends_at + 24h) in which an attendee can file "I attended".
+export const DISPUTE_WINDOW_MS = 24 * HOUR;
+export const disputeEndsAt = (ev) => new Date(Date.parse(ev.ends_at) + DISPUTE_WINDOW_MS).toISOString();
 
 export function completeEvent(ctx, evId, { actor = 'system' } = {}) {
   return tx(ctx, () => {
@@ -511,18 +546,82 @@ export function completeEvent(ctx, evId, { actor = 'system' } = {}) {
     if (ev.status === 'completed') return ev;
     if (['confirmed', 'full'].includes(ev.status)) ev = transitionEvent(ctx, evId, 'running', { actor });
     ev = transitionEvent(ctx, evId, 'completed', { actor });
+    const anyCheckin = ctx.get(`SELECT COUNT(*) n FROM registrations WHERE event_id=? AND state='attended'`, evId).n > 0;
+    const sures = ctx.all(`SELECT * FROM registrations WHERE event_id=? AND state='sure'`, evId);
+    // Nobody was checked in at all: the host did not run check-in, so nobody can be blamed for a no-show. Refund everyone and flag the host.
+    const hostSkippedCheckin = sures.length > 0 && !anyCheckin;
     for (const reg of ctx.all(`SELECT * FROM registrations WHERE event_id=? AND state IN ('sure','maybe','waitlist','pending_approval')`, evId)) {
       if (reg.state === 'sure') {
-        const r = pay.settleDeposit(ctx, reg.id, ev.no_show_rule === 'refund' ? 100 : 0, 'no_show');
-        transitionReg(ctx, reg, 'no_show');
-        notify(ctx, reg.user_id, 'no_show', r.forfeited_paise ? `Deposit ${inr(r.forfeited_paise)} forfeited (no-show)` : 'Missed this one', r.forfeited_paise ? `You did not check in to ${ev.title}, so the ${inr(r.forfeited_paise)} deposit went to the host as per the plan rules.` : `You did not check in to ${ev.title}. No charge this time.`, evId);
+        const held = pay.heldForReg(ctx, reg.id);
+        if (hostSkippedCheckin || ev.no_show_rule === 'refund') {
+          const r = pay.settleDeposit(ctx, reg.id, 100, hostSkippedCheckin ? 'host_no_checkin' : 'no_show');
+          transitionReg(ctx, reg, r.refunded_paise > 0 ? 'refunded' : 'no_show');
+          if (r.refunded_paise > 0) notifyT(ctx, reg.user_id, 'refund', { event: ev.title, amount: inr(r.refunded_paise) }, evId);
+          else notify(ctx, reg.user_id, 'no_show', 'Missed this one', `You did not check in to ${ev.title}. No charge this time.`, evId);
+        } else {
+          transitionReg(ctx, reg, 'no_show');
+          notify(ctx, reg.user_id, 'no_show', held ? `Deposit ${inr(held)} on hold (no check-in)` : 'Missed this one',
+            held ? `You were not checked in to ${ev.title}. Your ${inr(held)} deposit is held for 24 hours. If you were there, tap "I attended" and our team will review it. Otherwise it goes to the host as per the plan rules.` : `You did not check in to ${ev.title}. No charge this time.`, evId);
+        }
       } else transitionReg(ctx, reg, 'cancelled', { claim_expires_at: null });
     }
+    if (hostSkippedCheckin) {
+      ctx.run('UPDATE hosts SET reliability_score = MAX(0, reliability_score - 10) WHERE id=?', ev.host_id);
+      audit(ctx, actor, 'event.no_checkin_refund_all', 'event', evId, { host_id: ev.host_id, refunded_people: sures.length });
+    }
     for (const reg of ctx.all(`SELECT user_id FROM registrations WHERE event_id=? AND state='attended'`, evId))
-      notify(ctx, reg.user_id, 'rate_prompt', 'Event ho gaya! Rate karo.', `How was ${ev.title}? Rate it in 10 seconds.`, evId);
+      notify(ctx, reg.user_id, 'rate_prompt', 'Event done! Rate it.', `How was ${ev.title}? Rate it in 10 seconds.`, evId);
     const room = ctx.get('SELECT * FROM chat_rooms WHERE event_id=?', evId);
     if (room) ctx.run('UPDATE chat_rooms SET archive_at=? WHERE id=?', new Date(Math.max(ctx.nowMs(), Date.parse(ev.ends_at)) + 24 * HOUR).toISOString(), room.id);
     return getEvent(ctx, evId);
+  });
+}
+
+/** Sweeper step: once the dispute window has closed, held no-show deposits (with no open claim) are forfeited to the host. */
+export function finalizeForfeitures(ctx) {
+  const cutoff = new Date(ctx.nowMs() - DISPUTE_WINDOW_MS).toISOString();
+  let n = 0;
+  const rows = ctx.all(`SELECT r.id FROM registrations r JOIN events e ON e.id=r.event_id WHERE e.status='completed' AND r.state='no_show' AND e.ends_at<=?
+    AND EXISTS (SELECT 1 FROM payments p WHERE p.registration_id=r.id AND p.status='captured') AND NOT EXISTS (SELECT 1 FROM attendance_claims c WHERE c.registration_id=r.id AND c.status='open')`, cutoff);
+  for (const row of rows) tx(ctx, () => {
+    const reg = getReg(ctx, row.id), ev = getEvent(ctx, reg.event_id);
+    const r = pay.settleDeposit(ctx, reg.id, 0, 'no_show');
+    if (r.forfeited_paise > 0) { n++; notify(ctx, reg.user_id, 'no_show_final', `Deposit ${inr(r.forfeited_paise)} forfeited (no-show)`, `You did not check in to ${ev.title}, so the ${inr(r.forfeited_paise)} deposit went to the host as per the plan rules.`, ev.id); }
+  });
+  return n;
+}
+
+export function fileAttendanceClaim(ctx, user, eventId, note) {
+  return tx(ctx, () => {
+    const ev = mustEvent(ctx, eventId);
+    const reg = ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', ev.id, user.id);
+    if (!reg || reg.state !== 'no_show' || ev.status !== 'completed') throw err(409, 'NOT_NO_SHOW', 'You can only say "I attended" on a plan where you were marked as a no-show');
+    if (ctx.nowISO() > disputeEndsAt(ev)) throw err(409, 'DISPUTE_WINDOW_CLOSED', 'The 24-hour window to dispute this has closed');
+    if (ctx.get('SELECT 1 x FROM attendance_claims WHERE registration_id=?', reg.id)) throw err(409, 'DUPLICATE_CLAIM', 'You already told us you attended. Our team is reviewing it.');
+    const id = uuid(), text = note == null ? null : String(note).slice(0, 500);
+    ctx.run('INSERT INTO attendance_claims(id,event_id,registration_id,user_id,note,created_at) VALUES (?,?,?,?,?,?)', id, ev.id, reg.id, user.id, text, ctx.nowISO());
+    for (const a of ctx.all('SELECT id FROM users WHERE is_admin=1')) notify(ctx, a.id, 'attendance_claim', 'Attendance dispute', `${firstName(user.name)} says they attended ${ev.title} but was marked a no-show.`, ev.id, { claim_id: id });
+    audit(ctx, user.id, 'attendance.claim', 'registration', reg.id, { claim_id: id });
+    return { claim: { id, status: 'open' } };
+  });
+}
+
+export function resolveAttendanceClaim(ctx, admin, claimId, action) {
+  return tx(ctx, () => {
+    const c = ctx.get('SELECT * FROM attendance_claims WHERE id=?', claimId);
+    if (!c) throw err(404, 'NOT_FOUND', 'Claim not found');
+    if (c.status !== 'open') throw err(409, 'ALREADY_RESOLVED', 'This claim has already been resolved');
+    if (!['accept', 'reject'].includes(action)) throw err(400, 'VALIDATION', 'action accept|reject');
+    const ev = getEvent(ctx, c.event_id), reg = getReg(ctx, c.registration_id);
+    let refunded = 0;
+    if (action === 'accept') {
+      refunded = pay.settleDeposit(ctx, reg.id, 100, 'attendance_claim_accepted').refunded_paise;
+      transitionReg(ctx, reg, 'attended', { checked_in_at: ctx.nowISO() });
+      notify(ctx, c.user_id, 'attendance_claim_accepted', 'Sorry about that, you attended', `We reviewed ${ev.title} and marked you as attended.${refunded ? ` Your ${inr(refunded)} deposit is on its way back.` : ''}`, ev.id);
+    } else notify(ctx, c.user_id, 'attendance_claim_rejected', 'Attendance review done', `We reviewed your attendance claim for ${ev.title} and could not confirm it.`, ev.id);
+    ctx.run('UPDATE attendance_claims SET status=?, resolved_by=?, resolved_at=? WHERE id=?', action === 'accept' ? 'accepted' : 'rejected', admin.id, ctx.nowISO(), c.id);
+    audit(ctx, admin.id, 'attendance.' + action, 'registration', reg.id, { claim_id: c.id, refunded_paise: refunded });
+    return { ok: true, status: action === 'accept' ? 'accepted' : 'rejected', refunded_paise: refunded };
   });
 }
 
@@ -572,7 +671,7 @@ function handleDeadline(ctx, ev) {
     if (nd < Date.parse(ev.starts_at) - HOUR) {
       ctx.run('UPDATE events SET decision_deadline=?, extensions_used=extensions_used+1, deadline_extended_at=? WHERE id=?', new Date(nd).toISOString(), ctx.nowISO(), ev.id);
       for (const r of ctx.all(`SELECT user_id FROM registrations WHERE event_id=? AND state IN ('maybe','sure','waitlist')`, ev.id))
-        notify(ctx, r.user_id, 'deadline_extended', 'Host ne deadline 24 ghante badha di', `${ev.title}: the host gave 24 more hours. Still need ${ev.min_seats - c.sure} more sure members. Invite a friend?`, ev.id);
+        notify(ctx, r.user_id, 'deadline_extended', 'Host extended the deadline by 24 hours', `${ev.title}: the host gave 24 more hours. Still need ${ev.min_seats - c.sure} more sure members. Invite a friend?`, ev.id);
       return 'extended';
     }
   }
@@ -580,7 +679,7 @@ function handleDeadline(ctx, ev) {
     ctx.run('UPDATE events SET deadline_locked=1, force_confirmed=1 WHERE id=?', ev.id);
     syncEventStatus(ctx, ev.id);
     for (const r of ctx.all(`SELECT user_id FROM registrations WHERE event_id=? AND state='sure'`, ev.id))
-      notify(ctx, r.user_id, 'run_anyway', 'Plan chalega, chhota group ke saath', `${ev.title} will go ahead with a smaller group of ${c.sure}. See you there!`, ev.id);
+      notify(ctx, r.user_id, 'run_anyway', 'Plan is on, with a smaller group', `${ev.title} will go ahead with a smaller group of ${c.sure}. See you there!`, ev.id);
     return 'run_anyway';
   }
   cancelEvent(ctx, ev.id, { reason: 'min_not_met', byHost: false, actor: 'system' });
@@ -595,7 +694,7 @@ export function sweep(ctx) {
   for (const r of ctx.all(`SELECT * FROM registrations WHERE state='waitlist' AND claim_expires_at IS NOT NULL AND claim_expires_at<=?`, now()))
     tx(ctx, () => {
       transitionReg(ctx, r, 'cancelled', { claim_expires_at: null });
-      notify(ctx, r.user_id, 'claim_expired', 'Claim window khatam', 'Your 2-hour window to claim the seat ended, so it went to the next person in line.', r.event_id);
+      notify(ctx, r.user_id, 'claim_expired', 'Claim window ended', 'Your 2-hour window to claim the seat ended, so it went to the next person in line.', r.event_id);
       promoteWaitlist(ctx, r.event_id); out.claims_expired++;
     });
   for (const e of ctx.all(`SELECT * FROM events WHERE status IN ('published','confirmed','full') AND starts_at<=?`, now()))
@@ -605,6 +704,7 @@ export function sweep(ctx) {
     });
   for (const e of ctx.all(`SELECT id, ends_at FROM events WHERE status='running'`))
     if (Date.parse(e.ends_at) + 2 * HOUR <= ctx.nowMs()) { completeEvent(ctx, e.id); out.completed.push(e.id); }
+  out.forfeited_final = finalizeForfeitures(ctx);
   out.nudges = sendNudges(ctx);
   for (const r of ctx.all(`SELECT * FROM chat_rooms WHERE archived=0 AND archive_at IS NOT NULL AND archive_at<=?`, now()))
     tx(ctx, () => { ctx.run('UPDATE chat_rooms SET archived=1 WHERE id=?', r.id); sysMsg(ctx, r.id, 'This chat is now archived (read-only).'); out.archived++; });
@@ -620,7 +720,7 @@ export function readmit(ctx, staffUser, eventId, userId) {
     if (!reg || reg.state !== 'rejected') throw err(409, 'NOT_REJECTED', 'This person was not rejected or removed');
     ctx.run(`UPDATE registrations SET state='cancelled', updated_at=? WHERE id=?`, ctx.nowISO(), reg.id);
     audit(ctx, staffUser.id, 'registration.readmit', 'registration', reg.id, { event_id: ev.id });
-    notify(ctx, userId, 'readmitted', 'Host ne dobara jagah di', `The host says you are welcome to join ${ev.title} again. Tap Interested to rejoin.`, ev.id);
+    notify(ctx, userId, 'readmitted', 'The host gave you another chance', `The host says you are welcome to join ${ev.title} again. Tap Interested to rejoin.`, ev.id);
     return getReg(ctx, reg.id);
   });
 }

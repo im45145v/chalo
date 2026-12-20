@@ -1,6 +1,7 @@
 import { err, uuid, maskSensitive, maskField, firstName, jparse } from './util.js';
 import { tx, getEvent, getUser, isStaff, sysMsg, notify, cancelRegistration } from './lifecycle.js';
 import { publicUser } from './serializers.js';
+import { leaveCrew } from './r5/crews.js';
 
 export function membership(ctx, roomId, userId) {
   const m = ctx.get('SELECT * FROM chat_memberships WHERE room_id=? AND user_id=?', roomId, userId);
@@ -128,6 +129,7 @@ export function toggleMute(ctx, roomId, user, muted) {
 }
 export function leaveChat(ctx, roomId, user) {
   const m = membership(ctx, roomId, user.id);
+  if (getRoom(ctx, roomId).crew_id) return leaveCrew(ctx, user, getRoom(ctx, roomId).crew_id);
   if (m.role === 'host') throw err(400, 'HOST_CANNOT_LEAVE', 'Hosts cannot leave their own chat');
   ctx.run('UPDATE chat_memberships SET removed=1 WHERE room_id=? AND user_id=?', roomId, user.id);
   sysMsg(ctx, roomId, `${firstName(user.name)} left the chat.`);
@@ -146,11 +148,20 @@ export function removeFromRoom(ctx, roomId, user, targetId) {
   // removal behaves like a rejection: no self-rejoin (host can re-admit via POST /host/events/:id/readmit)
   ctx.run(`UPDATE registrations SET state='rejected', updated_at=? WHERE event_id=? AND user_id=?`, ctx.nowISO(), ev.id, targetId);
   ctx.run('UPDATE chat_memberships SET removed=1 WHERE room_id=? AND user_id=?', roomId, targetId);
-  notify(ctx, targetId, 'removed', 'Host ne aapko plan se hata diya', `The host removed you from ${ev.title}.${res.refunded_paise ? ' Your full deposit is refunded.' : ''}`, ev.id);
+  notify(ctx, targetId, 'removed', 'The host removed you from the plan', `The host removed you from ${ev.title}.${res.refunded_paise ? ' Your full deposit is refunded.' : ''}`, ev.id);
   return { removed: true, refunded_paise: res.refunded_paise };
 }
 
+function crewSummary(ctx, room, user) {
+  const crew = ctx.get('SELECT * FROM crews WHERE id=?', room.crew_id);
+  const m = ctx.get('SELECT * FROM chat_memberships WHERE room_id=? AND user_id=?', room.id, user.id);
+  const last = ctx.get('SELECT * FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1', room.id);
+  return { id: room.id, kind: 'crew', crew_id: crew.id, event_id: null, title: crew.name, cover: null, starts_at: null, event_status: null, mode: room.mode, archived: !!room.archived,
+    banner: null, role: m.role, muted: !!m.muted, can_post: !room.archived, member_count: ctx.get('SELECT COUNT(*) n FROM chat_memberships WHERE room_id=? AND removed=0', room.id).n,
+    last_message: last ? { body: last.body, type: last.type, created_at: last.created_at, seq: last.seq } : null };
+}
 export function roomSummary(ctx, room, user) {
+  if (room.crew_id) return crewSummary(ctx, room, user);
   const ev = getEvent(ctx, room.event_id);
   const m = ctx.get('SELECT * FROM chat_memberships WHERE room_id=? AND user_id=?', room.id, user.id);
   const last = ctx.get('SELECT * FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1', room.id);
@@ -161,6 +172,10 @@ export function roomSummary(ctx, room, user) {
 }
 export function roomDetail(ctx, roomId, user) {
   const room = getRoom(ctx, roomId), m = membership(ctx, roomId, user.id);
+  if (room.crew_id) {
+    const members = ctx.all(`SELECT u.*, cm.role FROM chat_memberships cm JOIN users u ON u.id=cm.user_id WHERE cm.room_id=? AND cm.removed=0 ORDER BY cm.joined_at`, roomId).map((u) => ({ ...publicUser(u), gender: undefined, initial: (String(u.name).trim().split(/\s+/).slice(1).pop() || '').slice(0, 1).toUpperCase() || null, role: 'member', role_badge: null }));
+    return { ...crewSummary(ctx, room, user), members, pinned: null, meeting_card: null, members_can_poll: false, can_poll: false, icebreakers: [], first_timer_buddy: false };
+  }
   const ev = getEvent(ctx, room.event_id);
   const roles = rolesOf(ctx, roomId);
   const members = ctx.all(`SELECT u.*, cm.role FROM chat_memberships cm JOIN users u ON u.id=cm.user_id WHERE cm.room_id=? AND cm.removed=0 ORDER BY cm.joined_at`, roomId)

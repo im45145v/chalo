@@ -80,3 +80,24 @@ export function uniqueNames(list) {
     return li ? `${m.first_name} ${li.toUpperCase()}.` : `${m.first_name} (${String.fromCharCode(64 + n)})`;
   });
 }
+
+/** Only https links to known map providers are ever rendered as an href (defence in depth; the server validates too). */
+const MAP_HOSTS = ['google.com', 'www.google.com', 'maps.google.com', 'maps.app.goo.gl', 'goo.gl', 'openstreetmap.org', 'www.openstreetmap.org', 'maps.apple.com'];
+export function safeMapsLink(u) {
+  if (typeof u !== 'string' || u.length > 600) return null;
+  let x; try { x = new URL(u); } catch { return null; }
+  if (x.protocol !== 'https:' || x.username || x.password || !MAP_HOSTS.includes(x.hostname.toLowerCase())) return null;
+  const h = x.hostname.toLowerCase();
+  if ((h === 'google.com' || h === 'www.google.com' || h === 'goo.gl') && !x.pathname.startsWith('/maps')) return null;
+  return x.href;
+}
+/** Localised status label. Prefers the server's status_label (Draft|Open|Confirmed|Full|Happening now|Completed|Cancelled). */
+export function statusLabel(e, t) {
+  const l = e?.status_label; if (!l) return e?.status || '';
+  const k = 'sl_' + l.toLowerCase().replace(/\s+/g, '_'); const v = t(k); return v === k ? l : v;
+}
+/** Distance text. Coordinates are rounded to ~1 km for non-staff, so always show an approximate value. */
+export function fmtKm(km) { const n = Number(km); if (!isFinite(n)) return ''; return n < 1 ? '< 1 km' : '~' + (n < 10 ? n.toFixed(1) : Math.round(n)) + ' km'; }
+
+/** Quick client-side hint for names the server will reject (phone numbers, links, @handles). The server stays the authority. */
+export const looksBadName = (n) => /\d{5,}|@|https?:|www\.|\.(com|in|me|co)\b/i.test(String(n).replace(/[\s-]/g, '')) || /\d{3}[\s-]?\d{3}/.test(n);

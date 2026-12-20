@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../ctx.jsx';
 import { get, post, arr } from '../api.js';
 import { I } from '../icons.jsx';
@@ -97,12 +97,12 @@ function PlanCard({ it }) {
   const stateLbl = { sure: t('st_confirmed'), maybe: t('st_interested'), waitlist: t('st_waitlist'), pending_approval: t('st_awaiting'), attended: t('st_attended'), cancelled: t('st_cancelled'), refunded: t('st_refunded') }[reg?.state] || reg?.state;
   return (
     <div className="card plan">
-      <Link to={evLink(e)} className="plan-main" aria-label={e.title}>
+      <Link to={evLink(e)} className="plan-main">
         <div className="thumb"><Cover event={e} /></div>
         <div className="cbody grow"><h3>{e.title}</h3><div className="small muted">{fmtWhen(e.starts_at)} · {e.area}</div>
           <div className="row wrap" style={{ gap: 4, marginTop: 4 }}>{stateLbl && <span className="tag">{stateLbl}</span>}{it.room_id && <span className="tag ok">{t('chat_open_tag')}</span>}</div></div>
       </Link>
-      {!['past'].includes(it.tab) && ['maybe', 'sure', 'waitlist'].includes(reg?.state) && e.status !== 'cancelled' && (hasDeposit(e) || e.price_paise > 0) && <div className="plan-money small"><Money e={e} /></div>}
+      {!['past'].includes(it.tab) && ['maybe', 'waitlist'].includes(reg?.state) && e.status !== 'cancelled' && (hasDeposit(e) || e.price_paise > 0) && <div className="plan-money small"><Money e={e} /></div>}
       {decide && <div style={{ padding: '0 12px 12px' }}><DecideCard deadline={nd} needed={it.banner?.needed} to={evLink(e, '?confirm=1')} event={e} compact /></div>}
       {b && !decide && <div className={'banner ' + b[0]} style={{ margin: '0 12px 12px' }}>{b[1]}</div>}
       {na && na !== 'none' && !decide && <div style={{ padding: '0 12px 12px' }}><Link to={evLink(e, na === 'pay_deposit' || na === 'claim_seat' ? '?confirm=1' : '')} className={'tag act ' + (CHIP_CLS[na] || '')}>{na === 'check_in' ? <I.qr size={14} /> : <I.arrow size={14} />}{nl || t('next_action_' + na)}{nd && ['pay_deposit', 'claim_seat'].includes(na) ? ` · ${fmtDL(nd)}` : ''}</Link></div>}
@@ -111,7 +111,7 @@ function PlanCard({ it }) {
   );
 }
 
-const NT = { waitlist_claim: ['🎟️', 'warn'], waitlist_promoted: ['🎉', 'ok'], refund: ['↩️', 'info'], checkin_refund: ['↩️', 'info'], approved: ['✅', 'ok'], readmitted: ['✅', 'ok'], rejected: ['🚫', 'bad'], deadline_extended: ['⏳', 'info'], confirmed: ['🎉', 'ok'], event_cancelled: ['😔', 'bad'], chat_open: ['💬', 'ok'], announcement: ['📣', 'warn'], approval_request: ['🙋', 'info'], payment_failed: ['⚠️', 'bad'], no_show: ['⚠️', 'bad'], rate_prompt: ['⭐', 'info'], removed: ['🚫', 'bad'], postponed: ['🗓️', 'warn'], confirm_window: ['⏰', 'warn'], confirm_reminder: ['⏰', 'warn'], event_confirmed: ['🎉', 'ok'], event_unconfirmed: ['📉', 'warn'], claim_expired: ['⌛', 'info'], run_anyway: ['👍', 'info'], event_updated: ['📝', 'info'], arrived_safe: ['🛡️', 'ok'], reached_home: ['🏠', 'ok'] };
+const NT = { cohost_invite: ['🤝', 'info'], cohost_accepted: ['🤝', 'ok'], no_show_final: ['⚠️', 'bad'], attendance_claim_accepted: ['✅', 'ok'], attendance_claim_rejected: ['ℹ️', 'info'], attendance_claim: ['📝', 'info'], waitlist_claim: ['🎟️', 'warn'], waitlist_promoted: ['🎉', 'ok'], refund: ['↩️', 'info'], checkin_refund: ['↩️', 'info'], approved: ['✅', 'ok'], readmitted: ['✅', 'ok'], rejected: ['🚫', 'bad'], deadline_extended: ['⏳', 'info'], confirmed: ['🎉', 'ok'], event_cancelled: ['😔', 'bad'], chat_open: ['💬', 'ok'], announcement: ['📣', 'warn'], approval_request: ['🙋', 'info'], payment_failed: ['⚠️', 'bad'], no_show: ['⚠️', 'bad'], rate_prompt: ['⭐', 'info'], removed: ['🚫', 'bad'], postponed: ['🗓️', 'warn'], confirm_window: ['⏰', 'warn'], confirm_reminder: ['⏰', 'warn'], event_confirmed: ['🎉', 'ok'], event_unconfirmed: ['📉', 'warn'], claim_expired: ['⌛', 'info'], run_anyway: ['👍', 'info'], event_updated: ['📝', 'info'], arrived_safe: ['🛡️', 'ok'], reached_home: ['🏠', 'ok'] };
 const DECIDE_TYPES = ['confirm_window', 'confirm_reminder', 'event_confirmed'];
 
 function Left({ to }) {
@@ -128,6 +128,10 @@ function NotifItem({ n }) {
   const claim = n.type === 'waitlist_claim' ? (n.data?.claim_by || n.data?.claim_expires_at) : null;
   const safe = n.type === 'arrived_safe' || n.type === 'reached_home';
   const to = n.event_id ? `/e/${n.event_id}${decide || n.type === 'waitlist_claim' || n.type === 'waitlist_promoted' ? '?confirm=1' : ''}` : null;
+  const invId = n.type === 'cohost_invite' ? n.data?.invite_id : null;
+  const [inv, setInv] = useState(null); // null | 'accepted' | 'declined' | 'gone'
+  const nav = useNavigate();
+  const respond = async (what) => { try { const r = await post(`/cohost-invites/${invId}/${what}`); setInv(what === 'accept' ? 'accepted' : 'declined'); showToast(t(what === 'accept' ? 'cohost_accepted_toast' : 'cohost_declined_toast')); refreshNotifs(); if (what === 'accept' && r?.event_id) nav(`/host/roster/${r.event_id}`); } catch (e) { if (['INVITE_EXPIRED', 'INVITE_NOT_FOUND'].includes(e.code)) setInv('gone'); showToast(e.code === 'INVITE_EXPIRED' ? t('invite_expired') : e.code === 'INVITE_NOT_FOUND' ? t('invite_gone') : e.message, true); } };
   const tell = async () => { try { await post(`/events/${n.event_id}/arrived-safe`, { status: n.type === 'arrived_safe' ? 'arrived' : 'home' }); setSent(true); showToast(t('safe_sent')); refreshNotifs(); } catch (e) { showToast(e.message, true); } };
   const icon = (NT[n.type] || ['🔔'])[0];
   return (
@@ -141,6 +145,9 @@ function NotifItem({ n }) {
           {claim && <div className="small" style={{ marginTop: 2 }}>{t('claim_within')} <Left to={claim} /></div>}
           <div className="tiny muted">{!n.read && <span className="sr">{t('unread')}. </span>}{fmtWhen(n.created_at)}</div>
           {decide && to && <Link to={to} className="btn primary sm" style={{ marginTop: 6 }}>{n.type === 'event_confirmed' ? t('lock_seat') : t('confirm_now')}</Link>}
+          {invId && <div className="invite-card" role="group" aria-label={t('cohost_invite_title')}>
+            {inv === 'accepted' ? <b role="status">{t('cohost_accepted_toast')}</b> : inv === 'declined' ? <span role="status" className="muted">{t('cohost_declined_toast')}</span> : inv === 'gone' ? <span className="muted" role="status">{t('invite_gone')}</span>
+              : <div className="row" style={{ marginTop: 6 }}><button className="btn primary sm grow" onClick={() => respond('accept')}>{t('accept')}</button><button className="btn sm grow" onClick={() => respond('decline')}>{t('decline')}</button></div>}</div>}
           {safe && n.event_id && <button className="btn teal sm" style={{ marginTop: 6 }} disabled={sent} onClick={tell}>{sent ? t('sent') : n.type === 'arrived_safe' ? t('arrived_safe_btn') : t('reached_home_btn')}</button>}
         </div>
       </div>
@@ -153,7 +160,11 @@ function Notifications() {
   const { notifs, refreshNotifs, showToast, t } = useApp();
   const [open, setOpen] = useState(false);
   useEffect(() => { refreshNotifs(); }, []);
-  const list = notifs.list || [];
+  const [invites, setInvites] = useState([]);
+  useEffect(() => { get('/me/cohost-invites').then((d) => setInvites(d.invites || [])).catch(() => {}); }, [notifs.list?.length]);
+  const have = new Set((notifs.list || []).map((n) => n.data?.invite_id).filter(Boolean));
+  const synth = invites.filter((i) => !have.has(i.id)).map((i) => ({ id: 'inv_' + i.id, type: 'cohost_invite', title: t('cohost_invite_title'), body: t('cohost_invite_body', { host: i.host_name, title: i.event?.title }), event_id: i.event?.id, data: { invite_id: i.id }, read: false, created_at: new Date().toISOString() }));
+  const list = [...synth, ...(notifs.list || [])];
   const markAll = async () => { try { await post('/notifications/read-all'); await refreshNotifs(); } catch (e) { showToast(e.message, true); } };
   if (!list.length) return <div className="banner small" style={{ marginBottom: 12 }}>{t('no_notifs')}</div>;
   const urgent = list.filter((n) => DECIDE_TYPES.includes(n.type) && !n.read).length;

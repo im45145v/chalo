@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildRouter } from './routes.js';
 import { ApiError } from './util.js';
-import { ogSvg, injectMeta, eventMeta, hostMeta } from './seo.js';
-import { securityHeaders, requestLogger, writeRateLimiter, logLine, safePath } from './hardening.js';
+import { ogSvg, injectMeta, eventMeta, hostMeta, communityMeta } from './seo.js';
+import { securityHeaders, compression, requestLogger, writeRateLimiter, logLine, safePath } from './hardening.js';
+import { resolveSession } from './session.js';
+import { canView } from './lifecycle.js';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,6 +16,7 @@ export function createApp(ctx, { distDir, log = false, logSink = console.log, ra
   app.disable('x-powered-by');
   if (process.env.TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
   app.use(securityHeaders({ prod: ctx.isProd }));
+  app.use(compression());
   app.use(requestLogger({ sink: logSink, enabled: log }));
   app.get('/healthz', (_req, res) => { ctx.get('SELECT 1 x'); res.set('Cache-Control', 'no-store').json({ ok: true, uptime_s: Math.round(process.uptime()), db: true }); });
   const staticUploads = express.static(ctx.uploadDir, { maxAge: '365d', immutable: true, index: false, dotfiles: 'ignore', fallthrough: true,
@@ -21,16 +24,16 @@ export function createApp(ctx, { distDir, log = false, logSink = console.log, ra
   const noFile = (_req, res) => res.status(404).set('Cache-Control', 'no-store').end();
   app.use('/uploads', staticUploads, noFile);
   app.use('/api/uploads', staticUploads, noFile);
+  // resolve the session first so the rate limiter can bucket per user (valid token) or per IP (missing/invalid token)
+  app.use((req, _res, next) => { try { if (req.path.startsWith('/api/')) req.user = resolveSession(ctx, req); } catch (e) { return next(e); } next(); });
   if (rateLimit !== false) app.use(writeRateLimiter(rateLimit || {}));
   app.use(express.json({ limit: '2mb' }));
   app.use('/api', buildRouter(ctx));
   app.use('/api', (_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } }));
-  const baseOf = (req) => (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const baseOf = (req) => ctx.baseUrl(req);
   const visibleEvent = (req) => {
     const ev = ctx.get('SELECT * FROM events WHERE slug=? OR id=?', req.params.slug, req.params.slug);
-    if (!ev || ev.status === 'draft') return null;
-    if (ev.visibility === 'unlisted' && req.query.t !== ev.share_token) return null;
-    return ev;
+    return ev && canView(ctx, ev, null, req.query.t) ? ev : null; // anonymous crawlers: public events or a valid share token only
   };
   app.get('/og/:slug.svg', (req, res) => {
     const ev = req.params.slug === 'host' ? null : visibleEvent(req);
@@ -42,8 +45,13 @@ export function createApp(ctx, { distDir, log = false, logSink = console.log, ra
     const page = (res, meta) => res.set('Content-Type', 'text/html; charset=utf-8').send(meta ? injectMeta(indexHtml(), meta) : indexHtml());
     app.get('/e/:slug', (req, res) => { const ev = visibleEvent(req); page(res, ev ? eventMeta(ctx, ev, baseOf(req), ev.visibility === 'unlisted') : null); });
     app.get('/h/:handle', (req, res) => { const ho = ctx.get('SELECT * FROM hosts WHERE handle=?', req.params.handle); page(res, ho ? hostMeta(ctx, ho, baseOf(req)) : null); });
+    app.get('/c/:slug', (req, res) => { const c = ctx.get('SELECT * FROM communities WHERE slug=?', req.params.slug); page(res, c ? communityMeta(ctx, c, baseOf(req)) : null); });
     app.get('/s/:token', (_req, res) => { res.set('X-Robots-Tag', 'noindex, nofollow').set('Referrer-Policy', 'no-referrer').set('Cache-Control', 'no-store'); page(res, null); });
-    app.use(express.static(dist, { index: false }));
+    // hashed build assets never change: cache for a year; the html shell and service worker must always revalidate
+    app.use(express.static(dist, { index: false, setHeaders: (res, file) => {
+      if (/[\\/]assets[\\/]/.test(file)) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+      else if (/\.html$|sw\.js$|manifest/.test(file)) res.set('Cache-Control', 'no-cache');
+    } }));
     app.use((req, res, next) => (req.method === 'GET' ? page(res, null) : next()));
   }
   app.use((e, _req, res, _next) => {

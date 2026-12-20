@@ -17,6 +17,7 @@ export async function api(path, { method = 'GET', body, params } = {}) {
   let data = null; try { data = await res.json(); } catch {}
   if (!res.ok) {
     const e = data?.error || {};
+    if (res.status === 401 && t && !path.startsWith('/auth/')) { setToken(null); try { window.dispatchEvent(new CustomEvent('chalo:expired')); } catch {} }
     throw new ApiError(e.code || 'error', e.message || 'Something went wrong', res.status);
   }
   return data;

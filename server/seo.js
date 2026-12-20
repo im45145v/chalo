@@ -18,14 +18,26 @@ function wrap(text, max, lines) {
 }
 
 /** 1200x630 card for an event (or a generic Chalo card when ev is null). */
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const DEFAULT_GRADIENT = ['#FFC21A', '#FF5A1F'];
+/** Cover values are host-supplied (older rows may hold anything): only #RRGGBB colours, no markup characters in the emoji. */
+export function safeCover(c) {
+  const cover = c && typeof c === 'object' ? c : {};
+  const gradient = Array.isArray(cover.gradient) && cover.gradient.length === 2 && cover.gradient.every((x) => typeof x === 'string' && HEX.test(x)) ? cover.gradient : DEFAULT_GRADIENT;
+  const emoji = typeof cover.emoji === 'string' ? cover.emoji.replace(/[<>&"'`\\]/g, '').slice(0, 8) || '🎉' : '🎉';
+  const category = typeof cover.category === 'string' && /^[a-z_-]{1,20}$/.test(cover.category) ? cover.category : 'trek';
+  return { category, gradient, emoji };
+}
+
 export function ogSvg(ev) {
   const e = ev ? parseEvent(ev) : null;
-  const cover = e?.cover || { category: 'trek', gradient: ['#FFC21A', '#FF5A1F'], emoji: '🎉' };
+  const cover = safeCover(e?.cover);
+  if (!e?.cover?.category && /^[a-z_-]{1,20}$/.test(e?.category || '')) cover.category = e.category;
   let art = '';
   if (coverSvg) {
-    try { art = coverSvg({ emoji: cover.emoji, gradient: cover.gradient, category: cover.category || e?.category || 'trek', seed: e?.slug || 'chalo' }).replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''); } catch { art = ''; }
+    try { art = coverSvg({ emoji: cover.emoji, gradient: cover.gradient, category: cover.category || 'trek', seed: String(e?.slug || 'chalo').replace(/[^a-z0-9-]/gi, '') }).replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''); } catch { art = ''; }
   }
-  const [c1, c2] = Array.isArray(cover.gradient) && cover.gradient.length >= 2 ? cover.gradient : ['#FFC21A', '#FF5A1F'];
+  const [c1, c2] = cover.gradient;
   const title = wrap(e ? e.title : 'Chalo, kuch karte hain', 26, 2);
   const sub = e ? `${istWhen(e.starts_at)} · ${e.area || ''}`.replace(/ · $/, '') : 'Group plans in Bangalore and Hyderabad';
   const price = e ? (e.price_paise ? `₹${Math.round(e.price_paise / 100)}` : 'Free') : '';
@@ -44,7 +56,7 @@ ${title.map((l, i) => `<text x="36" y="${72 + i * 62}" font-family="Baloo 2,Aria
 
 const setMeta = (html, tags) => {
   let out = html.replace(/<title>[\s\S]*?<\/title>/i, '').replace(/<meta\s+(?:property|name)="(?:og:[^"]*|twitter:[^"]*|description)"[^>]*>\s*/gi, '').replace(/<link\s+rel="canonical"[^>]*>\s*/gi, '');
-  return out.replace(/<\/head>/i, tags + '\n</head>');
+  return out.replace(/<\/head>/i, () => tags + '\n</head>'); // replacer fn: no $-pattern expansion of user text
 };
 export function injectMeta(html, m) {
   const t = [`<title>${esc(m.title)}</title>`, `<meta name="description" content="${esc(m.description)}" />`, `<link rel="canonical" href="${esc(m.url)}" />`,
@@ -66,4 +78,8 @@ export function eventMeta(ctx, ev, base, share) {
 export function hostMeta(ctx, ho, base) {
   const n = ctx.get(`SELECT COUNT(*) n FROM events WHERE host_id=? AND status IN ('published','confirmed','full') AND visibility='public'`, ho.id).n;
   return { title: `${ho.display_name} on Chalo`, description: clip(`${ho.bio ? ho.bio + ' · ' : ''}${n} upcoming plan${n === 1 ? '' : 's'} on Chalo.`, 200), url: `${base}/h/${ho.handle}`, image: `${base}/og/host.svg` };
+}
+export function communityMeta(ctx, c, base) {
+  const n = ctx.all(`SELECT community_ids FROM events WHERE status IN ('published','confirmed','full') AND visibility='public' AND starts_at>?`, ctx.nowISO()).filter((e) => jparse(e.community_ids, []).includes(c.slug)).length;
+  return { title: `${c.name} on Chalo`, description: clip(`${c.description ? c.description + ' · ' : ''}${n} upcoming plan${n === 1 ? '' : 's'} for ${c.name}.`, 200), url: `${base}/c/${c.slug}`, image: `${base}/og/host.svg` };
 }

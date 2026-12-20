@@ -1,6 +1,6 @@
-import { jparse, firstName, haversineKm, round1, maskPhone, HOUR } from './util.js';
+import { jparse, firstName, haversineKm, round1, maskPhone, HOUR, safeMapsLink } from './util.js';
 import { parseEvent } from './events.js';
-import { counts, depositDue, refundPct, isStaff, isOwner, getReg, menSeats } from './lifecycle.js';
+import { counts, depositDue, refundPct, isStaff, isOwner, getReg, menSeats, disputeEndsAt, getEvent } from './lifecycle.js';
 import * as pay from './payments.js';
 import { tiersOf, summaryText, summaryLines } from './refund.js';
 
@@ -14,7 +14,7 @@ export const publicUser = (u) => u && ({ id: u.id, first_name: firstName(u.name)
 
 export function meView(u) {
   return { id: u.id, name: u.name, first_name: firstName(u.name), phone_masked: maskPhone(u.phone), gender: u.gender, dob: u.dob,
-    avatar: jparse(u.avatar, null), bio: u.bio, language: u.language, verified: !!u.verified, is_admin: !!u.is_admin, city_id: u.city_id,
+    avatar: jparse(u.avatar, null), bio: u.bio, language: u.language, verified: !!u.verified, gender_verified: !!u.gender_verified, is_admin: !!u.is_admin, city_id: u.city_id,
     home_set: u.home_lat != null, notify_radius_km: u.notify_radius_km, prefs: jparse(u.prefs, {}), is_host: false };
 }
 
@@ -70,22 +70,35 @@ export function regView(ctx, reg, ev) {
     v.cancel_preview = { refund_pct: pct, refund_paise: Math.round(held * pct / 100), forfeit_paise: held - Math.round(held * pct / 100) };
   }
   if (['maybe', 'waitlist'].includes(reg.state) && ev) v.deposit_due_paise = depositDue(ev, reg.seats);
+  if (reg.state === 'no_show' && ev) {
+    const c = ctx.get('SELECT status FROM attendance_claims WHERE registration_id=?', reg.id), ends = disputeEndsAt(ev);
+    v.dispute = { window_ends_at: ends, can_claim: !c && ctx.nowISO() <= ends, claim_status: c ? c.status : null };
+  }
   return v;
 }
 
+const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100); // ~1.1 km
+/** Coordinates a given viewer may see. Exact only for staff/admin, or (preset areas only) for confirmed members. Custom pins are always fuzzed for everyone else. */
+export function visibleCoords(ev, { staff = false, sure = false } = {}) {
+  if (ev.lat == null || ev.lng == null) return { lat: ev.lat ?? null, lng: ev.lng ?? null, exact: true };
+  if (staff || (sure && ev.location_source !== 'custom')) return { lat: ev.lat, lng: ev.lng, exact: true };
+  return { lat: r2(ev.lat), lng: r2(ev.lng), exact: false };
+}
+export const STATUS_LABELS = { draft: 'Draft', published: 'Open', confirmed: 'Confirmed', full: 'Full', running: 'Happening now', completed: 'Completed', cancelled: 'Cancelled' };
 export function eventCard(ctx, ev, viewer, geo) {
   const e = parseEvent(ev);
   const host = ctx.get('SELECT id,handle,display_name,verified,tier FROM hosts WHERE id=?', ev.host_id);
   const reg = viewer ? ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', ev.id, viewer.id) : null;
+  const staffView = !!viewer && (isStaff(ctx, ev, viewer.id) || !!viewer.is_admin), vc = visibleCoords(e, { staff: staffView, sure: !!reg && ['sure', 'attended'].includes(reg.state) });
   const card = {
     id: e.id, slug: e.slug, title: e.title, category: e.category, kind: e.kind, cover: e.cover, city_id: e.city_id, area: e.area, venue_name: e.venue_name,
-    lat: e.lat, lng: e.lng, starts_at: e.starts_at, ends_at: e.ends_at, price_paise: e.price_paise, deposit: depositView(ev), status: e.status,
-    vibe_tags: e.vibe_tags, join_mode: e.join_mode, gender_rule: e.gender_rule, difficulty: e.difficulty, first_timer_buddy: !!e.first_timer_buddy,
+    lat: vc.lat, lng: vc.lng, starts_at: e.starts_at, ends_at: e.ends_at, price_paise: e.price_paise, deposit: depositView(ev), status: e.status,
+    status_label: STATUS_LABELS[e.status] || e.status, vibe_tags: e.vibe_tags, join_mode: e.join_mode, gender_rule: e.gender_rule, require_verified_gender: !!e.require_verified_gender, difficulty: e.difficulty, first_timer_buddy: !!e.first_timer_buddy,
     progress: progress(ctx, ev), host: host && { id: host.id, handle: host.handle, display_name: host.display_name, verified: !!host.verified, tier: host.tier },
     ...photoFields(e), location_source: e.location_source || null,
     demo: !!e.demo, my_state: reg && ['maybe', 'sure', 'waitlist', 'pending_approval', 'attended'].includes(reg.state) ? reg.state : null,
   };
-  if (geo && e.lat != null && geo.lat != null) card.distance_km = round1(haversineKm(geo.lat, geo.lng, e.lat, e.lng));
+  if (geo && vc.lat != null && geo.lat != null) card.distance_km = round1(haversineKm(geo.lat, geo.lng, vc.lat, vc.lng)); // from the coordinates we show, so pins cannot be triangulated
   return card;
 }
 
@@ -97,9 +110,21 @@ export function eventDetail(ctx, ev, viewer) {
   const card = eventCard(ctx, ev, viewer);
   const roster = ctx.all(`SELECT r.state, r.seats, u.* FROM registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? AND r.state IN ('sure','attended','maybe') ORDER BY r.created_at`, ev.id)
     .filter((r) => !(viewer && ctx.get('SELECT 1 x FROM blocks WHERE blocker_id=? AND blocked_id=?', viewer.id, r.id)))
-    .map((r) => ({ ...publicUser(r), state: r.state === 'attended' ? 'sure' : r.state, seats: r.seats }));
+    .map((r) => ({ r, state: r.state === 'attended' ? 'sure' : r.state }));
   const g = { female: 0, male: 0, other: 0 };
-  for (const r of roster) if (r.state === 'sure') g[r.gender || 'other'] += r.seats || 1;
+  for (const x of roster) if (x.state === 'sure') g[x.r.gender || 'other'] += x.r.seats || 1;
+  // No user id, no gender here. Strangers see an initial only; confirmed members and staff see first names.
+  const showName = !!(confirmed || staff);
+  // initial = last-name initial (null if none); disambiguator 'A','B',... only when two people share first name + initial. Never an id.
+  const lastInitial = (name) => { const parts = String(name || '').trim().split(/\s+/); return parts.length > 1 ? (parts[parts.length - 1].match(/\p{L}/u)?.[0] || '').toUpperCase() || null : null; };
+  const seen = new Map(), keyOf = (r) => firstName(r.name).toLowerCase() + '|' + (lastInitial(r.name) || '');
+  for (const { r } of roster) seen.set(keyOf(r), (seen.get(keyOf(r)) || 0) + 1);
+  const idx = new Map();
+  const rosterOut = roster.map(({ r, state }) => {
+    const first = firstName(r.name), k = keyOf(r), n = idx.get(k) || 0; idx.set(k, n + 1);
+    return { first_name: showName ? first : first.slice(0, 1).toUpperCase() + '.', initial: lastInitial(r.name), disambiguator: seen.get(k) > 1 ? String.fromCharCode(65 + (n % 26)) : null,
+      avatar: jparse(r.avatar, null), verified: !!r.verified, state, seats: r.seats };
+  });
   const room = confirmed || staff ? ctx.get('SELECT id, archived FROM chat_rooms WHERE event_id=?', ev.id) : null;
   const d = {
     ...card, description: e.description, itinerary: e.itinerary, what_to_bring: e.what_to_bring, rain_plan: e.rain_plan,
@@ -110,12 +135,12 @@ export function eventDetail(ctx, ev, viewer) {
     icebreakers: e.first_timer_buddy || e.icebreakers.length ? e.icebreakers : [], extensions_used: e.extensions_used,
     postponed_free_cancel_until: e.postponed_free_cancel_until, cancel_reason: e.status === 'cancelled' ? e.cancel_reason : null,
     sessions: ctx.all('SELECT label, starts_at, ends_at FROM event_sessions WHERE event_id=? ORDER BY starts_at', ev.id),
-    roster, gender_split: g, host_summary: hostSummary(ctx, ev.host_id),
+    roster: rosterOut, gender_split: g, host_summary: hostSummary(ctx, ev.host_id),
     myRegistration: regView(ctx, reg, ev), is_host: !!(viewer && isStaff(ctx, ev, viewer.id)), is_admin_view: !!(viewer && viewer.is_admin && !isStaff(ctx, ev, viewer.id)), room_id: room ? room.id : null,
-    approx_location: { area: e.area, lat: e.lat != null ? Math.round(e.lat * 100) / 100 : null, lng: e.lng != null ? Math.round(e.lng * 100) / 100 : null },
+    approx_location: { area: e.area, lat: r2(e.lat), lng: r2(e.lng) },
   };
   // Exact meeting info: only sure members, hosts/cohosts, admins
-  if (confirmed || staff) { d.meeting_point = e.meeting_point; d.maps_link = e.maps_link; }
+  if (confirmed || staff) { d.meeting_point = e.meeting_point; d.maps_link = safeMapsLink(e.maps_link); }
   if (staff) { d.emergency_contact = e.emergency_contact; d.visibility = e.visibility; d.share_token = e.share_token; d.can_edit = isOwner(ctx, ev, viewer.id); }
   d.meeting_point_locked = !(confirmed || staff);
   return d;

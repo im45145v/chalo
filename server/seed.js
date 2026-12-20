@@ -76,7 +76,7 @@ export function seedAll(ctx, { reset = false } = {}) {
     let done = 0;
     for (const u of pool.slice(skip)) {
       if (done >= n) break;
-      const out = L.registerInterest(ctx, u, ev.id, { state });
+      const out = L.registerInterest(ctx, u, ev.id, { state, bypassVisibility: true });
       if (out.paymentOrder) L.handleWebhook(ctx, { idempotency_key: 'seed:' + out.paymentOrder.order_id, order_id: out.paymentOrder.order_id, outcome: 'success' });
       done++;
     }
@@ -109,12 +109,12 @@ export function seedAll(ctx, { reset = false } = {}) {
     difficulty: 'moderate', bring: 'Headlamp, 2L water, trekking shoes, warm layer, ID', rain: 'Cancelled with full refund if forecast is bad', vibes: ['18+'], incl: ['Guide', 'Permits', 'First-aid'], excl: ['Food'],
     price: 1499, min: 8, max: 12, set: { join_mode: 'approval', emergency_contact: 'Rohan: emergency number shared with confirmed members', waiver_required: 1, age_min: 18, min_policy: 'auto_cancel_refund', difficulty: 'moderate' } });
   for (const u of blr.slice(4, 7)) {
-    L.registerInterest(ctx, u, e2.id, { state: 'sure' });
+    L.registerInterest(ctx, u, e2.id, { state: 'sure', bypassVisibility: true });
     const reg = ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', e2.id, u.id);
-    L.approveRegistration(ctx, hostUser['rohan-trails'], reg.id, true); L.registerInterest(ctx, u, e2.id, { state: 'sure' });
+    L.approveRegistration(ctx, hostUser['rohan-trails'], reg.id, true); L.registerInterest(ctx, u, e2.id, { state: 'sure', bypassVisibility: true });
   }
-  L.registerInterest(ctx, blr[8], e2.id, { state: 'maybe' }); L.approveRegistration(ctx, hostUser['rohan-trails'], ctx.get('SELECT id FROM registrations WHERE event_id=? AND user_id=?', e2.id, blr[8].id).id, true);
-  L.registerInterest(ctx, blr[9], e2.id, { state: 'sure' }); L.registerInterest(ctx, blr[10], e2.id, { state: 'maybe' }); // pending approval
+  L.registerInterest(ctx, blr[8], e2.id, { state: 'maybe', bypassVisibility: true }); L.approveRegistration(ctx, hostUser['rohan-trails'], ctx.get('SELECT id FROM registrations WHERE event_id=? AND user_id=?', e2.id, blr[8].id).id, true);
+  L.registerInterest(ctx, blr[9], e2.id, { state: 'sure', bypassVisibility: true }); L.registerInterest(ctx, blr[10], e2.id, { state: 'maybe', bypassVisibility: true }); // pending approval
 
   const e3 = mkEvent('clay-and-co', { title: 'Pottery Wheel for Beginners', category: 'craft', emoji: '🏺', gradient: ['#FF5A1F', '#FFC21A'], starts: at(4, 11), hours: 3, area: 'Jayanagar',
     venue: 'Clay & Co Studio, 4th Block', meeting: 'Clay & Co Studio, 2nd floor above the bookshop, 4th Block Jayanagar', maps: 'https://maps.google.com/?q=Jayanagar+4th+Block',
@@ -261,8 +261,8 @@ export function seedAll(ctx, { reset = false } = {}) {
   });
 
   // follows + one open report
-  for (const u of blr.slice(0, 6)) ctx.run('INSERT OR IGNORE INTO host_follows VALUES (?,?,?)', host['clay-and-co'].id, u.id, ctx.nowISO());
-  for (const u of blr.slice(6, 10)) ctx.run('INSERT OR IGNORE INTO host_follows VALUES (?,?,?)', host['rohan-trails'].id, u.id, ctx.nowISO());
+  for (const u of blr.slice(0, 6)) ctx.run('INSERT OR IGNORE INTO host_follows(host_id,user_id,created_at) VALUES (?,?,?)', host['clay-and-co'].id, u.id, ctx.nowISO());
+  for (const u of blr.slice(6, 10)) ctx.run('INSERT OR IGNORE INTO host_follows(host_id,user_id,created_at) VALUES (?,?,?)', host['rohan-trails'].id, u.id, ctx.nowISO());
   ctx.run('INSERT INTO reports(id,reporter_id,target_type,target_id,reason,created_at) VALUES (?,?,?,?,?,?)', uuid(), blr[2].id, 'message', spam.id, 'Looks like a promo/spam message', ctx.nowISO());
   ctx.run('INSERT INTO reports(id,reporter_id,target_type,target_id,reason,created_at) VALUES (?,?,?,?,?,?)', uuid(), blr[3].id, 'event', e6.id, 'Venue address unclear', ctx.nowISO());
   // Make seeded transitions bring statuses in sync (e.g. confirmed events)

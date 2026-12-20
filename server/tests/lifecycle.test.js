@@ -192,7 +192,7 @@ test('deposit refunded on check-in; no-show forfeits; completion marks states', 
   assert.throws(() => L.checkIn(ctx, a, ev.id, { qr_token: qr }), /Host only/);
   ctx.advance(1); L.sweep(ctx); // start
   assert.equal(L.getEvent(ctx, ev.id).status, 'running');
-  ctx.advance(6); const s = L.sweep(ctx);
+  ctx.advance(6); const s = L.sweep(ctx); assert.equal(ctx.get('SELECT COUNT(*) n FROM payments WHERE forfeited_paise>0').n, 0); ctx.advance(25); L.sweep(ctx); // held until dispute window ends
   assert.equal(L.getEvent(ctx, ev.id).status, 'completed'); assert.equal(s.completed.length, 1);
   assert.equal(ctx.get('SELECT state s FROM registrations WHERE user_id=?', b.id).s, 'no_show');
   assert.equal(ctx.get(`SELECT SUM(forfeited_paise) f FROM payments`).f, 30000);

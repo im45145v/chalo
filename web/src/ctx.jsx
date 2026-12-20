@@ -1,6 +1,6 @@
-import { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { get, post, patch, setToken, getToken } from './api.js';
-import { tr } from './i18n.js';
+import { tr, loadLang } from './i18n.js';
 import { CITIES, lsGet } from './util.js';
 const C = createContext(null);
 export const useApp = () => useContext(C);
@@ -13,6 +13,7 @@ export function AppProvider({ children }) {
   const [theme, setThemeS] = useState(() => localStorage.getItem('chalo_theme') || 'light');
   const [dataSaver, setDS] = useState(() => localStorage.getItem('chalo_ds') === '1');
   const [loc, setLocS] = useState(() => lsGet('chalo_loc2', { city: 'blr', near: false, radius: 10, lat: null, lng: null, areaName: null }));
+  const [dictTick, setDictTick] = useState(0);
   const [toast, setToast] = useState(null);
   const [loginOpen, setLoginOpen] = useState(null);
   const [sos, setSos] = useState(null);
@@ -26,6 +27,7 @@ export function AppProvider({ children }) {
     const h = document.documentElement;
     h.setAttribute('data-theme', theme); h.lang = lang === 'hi' ? 'hi-Latn' : lang; h.toggleAttribute('data-saver', dataSaver);
   }, [theme, lang, dataSaver]);
+  useEffect(() => { let off = false; loadLang(lang).then(() => { if (!off) setDictTick((n) => n + 1); }).catch(() => {}); return () => { off = true; }; }, [lang]);
   useEffect(() => { if ((lang === 'te' || lang === 'kn') && !document.getElementById('nf')) { const l = document.createElement('link'); l.id = 'nf'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu&family=Noto+Sans+Kannada&display=swap'; document.head.appendChild(l); } }, [lang]);
   const setLang = (l) => { localStorage.setItem('chalo_lang', l); setLangS(l); if (getToken()) patch('/me', { language: toServerLang(l) }).catch(() => {}); };
   const setTheme = (x) => { localStorage.setItem('chalo_theme', x); setThemeS(x); };
@@ -45,10 +47,15 @@ export function AppProvider({ children }) {
     try { const d = await get('/notifications'); setNotifs({ list: d.notifications || [], unread: d.unread ?? (d.notifications || []).filter((n) => !n.read).length }); } catch {}
   }, []);
   useEffect(() => { refreshNotifs(); if (!user) return; const h = setInterval(() => { if (!document.hidden) refreshNotifs(); }, 20000); return () => clearInterval(h); }, [user?.id, refreshNotifs]);
+  const userRef = useRef(null); userRef.current = user;
+  useEffect(() => {
+    const h = () => { if (!userRef.current) return; setUser(null); setLoginOpen((o) => o || { res: () => {}, expired: true }); };
+    window.addEventListener('chalo:expired', h); return () => window.removeEventListener('chalo:expired', h);
+  }, [lang]);
   const login = (u, token) => { setToken(token); setUser(u); };
   const logout = () => { setToken(null); setUser(null); };
   const requireLogin = useCallback(() => (getToken() ? Promise.resolve(true) : new Promise((res) => setLoginOpen({ res }))), []);
-  const t = useCallback((k, vars) => tr(lang, k, vars), [lang]);
+  const t = useCallback((k, vars) => tr(lang, k, vars), [lang, dictTick]);
   const openSOS = useCallback((eventId) => setSos({ eventId }), []);
   const city = CITIES[loc.city] || CITIES.blr;
   const v = useMemo(() => ({ user, setUser, ready, lang, setLang, theme, setTheme, dataSaver, setDataSaver, loc, setLoc, city, toast, showToast, loginOpen, setLoginOpen, requireLogin, login, logout, refreshMe, devOn, t, unread, setUnread, notifs, refreshNotifs, devShow, setDevShow, locales, loadLocales, sos, setSos, openSOS, patchMe: async (b) => { const d = await patch('/me', b); setUser(d.user || d); } }), [user, ready, lang, theme, dataSaver, loc, toast, loginOpen, devOn, t, unread, notifs, devShow, locales, sos]);
