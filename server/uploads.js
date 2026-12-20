@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { err, uuid, jparse } from './util.js';
+import { sanitizeImage } from './imgsanitize.js';
 
 export const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 export const MAX_UPLOADS_PER_HOST = 20;
@@ -25,6 +26,7 @@ export function saveUpload(ctx, userId, buf, contentType) {
   if (!Buffer.isBuffer(buf) || buf.length === 0) throw err(400, 'VALIDATION', 'Empty upload');
   if (buf.length > MAX_UPLOAD_BYTES) throw err(413, 'TOO_LARGE', 'Photo must be 3 MB or smaller');
   if (sniff(buf) !== ct) throw err(415, 'BAD_IMAGE', 'That file is not a valid image of the declared type');
+  try { buf = sanitizeImage(buf, ct); } catch (e) { if (e.malformed) throw err(415, 'BAD_IMAGE', 'That file is not a valid, well-formed image'); throw e; } // strips EXIF/GPS/XMP/comments for every upload
   const q = ctx.get(`SELECT COUNT(*) n, COALESCE(SUM(bytes),0) b FROM media WHERE owner_id=? AND kind='photo'`, userId);
   if (q.n >= MAX_UPLOADS_PER_HOST || q.b + buf.length > MAX_BYTES_PER_HOST) throw err(429, 'UPLOAD_LIMIT', `Upload limit reached (${MAX_UPLOADS_PER_HOST} photos / ${MAX_BYTES_PER_HOST / 1048576} MB per host). Delete unused photos or events first.`);
   const globalMax = Number(ctx.env?.UPLOAD_GLOBAL_MAX_BYTES) || MAX_GLOBAL_BYTES;

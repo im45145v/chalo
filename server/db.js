@@ -114,7 +114,7 @@ CREATE TABLE IF NOT EXISTS crew_members(crew_id TEXT NOT NULL, user_id TEXT NOT 
 CREATE TABLE IF NOT EXISTS communities(id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, city_id TEXT NOT NULL, area TEXT, description TEXT, demo INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS community_members(community_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at TEXT NOT NULL, PRIMARY KEY(community_id,user_id));
 CREATE TABLE IF NOT EXISTS thanks(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, from_user TEXT NOT NULL, to_key TEXT NOT NULL, to_user TEXT, to_host TEXT, sticker TEXT NOT NULL, reveal INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(event_id, from_user, to_key));
-CREATE TABLE IF NOT EXISTS album_photos(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, user_id TEXT NOT NULL, url TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS album_photos(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, user_id TEXT NOT NULL, url TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, appealed INTEGER NOT NULL DEFAULT 0, restored_at TEXT);
 CREATE TABLE IF NOT EXISTS album_reports(photo_id TEXT NOT NULL, reporter_id TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL, PRIMARY KEY(photo_id, reporter_id));
 CREATE TABLE IF NOT EXISTS translations(source_hash TEXT NOT NULL, lang TEXT NOT NULL, text TEXT NOT NULL, provider TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(source_hash, lang));
 CREATE TABLE IF NOT EXISTS sim_clock(id INTEGER PRIMARY KEY CHECK(id=1), offset_ms INTEGER NOT NULL DEFAULT 0);
@@ -142,6 +142,8 @@ function migrate(db) {
   addCol('registrations', 'invited_by', 'TEXT'); addCol('registrations', 'pair_id', 'TEXT');
   addCol('host_follows', 'broadcasts', 'INTEGER NOT NULL DEFAULT 1'); addCol('host_follows', 'first_look', 'INTEGER NOT NULL DEFAULT 1');
   addCol('chat_rooms', 'crew_id', 'TEXT');
+  addCol('album_photos', 'appealed', 'INTEGER NOT NULL DEFAULT 0'); addCol('album_photos', 'restored_at', 'TEXT');
+  addCol('plan_requests', 'fulfilled_at', 'TEXT');
 }
 
 export function openDb(file = ':memory:') {

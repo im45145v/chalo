@@ -9,7 +9,7 @@ export function fresh() { const ctx = createCtx({ dbPath: ':memory:', devTools: 
 let n = 0;
 export function mkUser(ctx, name = 'User', gender = 'female', extra = {}) {
   n++; const id = uuid(); const phone = '+9190' + String(70000000 + n);
-  ctx.run('INSERT INTO users(id,phone,name,gender,dob,demo,is_admin,created_at) VALUES (?,?,?,?,?,1,?,?)', id, phone, `${name}${n} Z`, gender, '1995-05-05', extra.admin ? 1 : 0, ctx.nowISO());
+  ctx.run('INSERT INTO users(id,phone,name,gender,dob,demo,is_admin,created_at) VALUES (?,?,?,?,?,1,?,?)', id, phone, `${name}${n} Z`, gender, '1995-05-05', extra.admin ? 1 : 0, new Date(ctx.nowMs() - (extra.ageDays || 0) * 86400000).toISOString());
   return ctx.get('SELECT * FROM users WHERE id=?', id);
 }
 export function mkHost(ctx, handle = 'h' + (++n)) {

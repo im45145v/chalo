@@ -98,7 +98,7 @@ function PlanCard({ it }) {
   const na = it.next_action; const nl = it.next_action_label; const nd = it.next_action_deadline;
   const b = it.banner?.type === 'need_more' && it.banner.needed > 0 ? ['warn', t('need_more_by', { n: it.banner.needed, by: it.banner.by ? ` ${t('by')} ${fmtDL(it.banner.by)}` : '' }) + ', ' + t('else_refund')] : banner(e, reg, t);
   const decide = na === 'confirm_by' && nd;
-  const stateLbl = { sure: t('st_confirmed'), maybe: t('st_interested'), waitlist: t('st_waitlist'), pending_approval: t('st_awaiting'), attended: t('st_attended'), cancelled: t('st_cancelled'), refunded: t('st_refunded') }[reg?.state] || reg?.state;
+  const stateLbl = { sure: t('st_confirmed'), maybe: t('st_interested'), waitlist: t('st_waitlist'), pending_approval: t('st_awaiting'), attended: t('st_attended'), cancelled: t('st_cancelled'), refunded: t('st_refunded'), no_show: t('no_show_noted').replace(/^You were marked a /, '').replace(/\.$/, '').replace(/^./, (c) => c.toUpperCase()) }[reg?.state] || (reg?.state || '').replace(/_/g, ' ');
   return (
     <div className="card plan">
       <Link to={evLink(e)} className="plan-main">

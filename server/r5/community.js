@@ -7,11 +7,11 @@ import { listRequests } from './requests.js';
 import { communityMeta } from '../seo.js';
 
 const openEvents = (ctx) => ctx.all(`SELECT * FROM events WHERE status IN ('published','confirmed','full') AND visibility='public' AND starts_at>? ORDER BY starts_at`, ctx.nowISO());
-const visible = (ctx, e, user) => !(e.early_access_until && e.early_access_until > ctx.nowISO()) || L.canView(ctx, e, user, null);
+const visible = (ctx, e, user) => L.canView(ctx, e, user, null); // the single visibility rule (early access, unlisted, drafts)
 export const eventHasCommunity = (e, slug) => jparse(e.community_ids, []).includes(slug);
 
 export function communityView(ctx, c, user) {
-  const upcoming = openEvents(ctx).filter((e) => eventHasCommunity(e, c.slug)).length;
+  const upcoming = openEvents(ctx).filter((e) => eventHasCommunity(e, c.slug) && visible(ctx, e, user)).length;
   return { slug: c.slug, name: c.name, kind: c.kind, city_id: c.city_id, area: c.area, description: c.description,
     member_count: ctx.get('SELECT COUNT(*) n FROM community_members WHERE community_id=?', c.id).n, upcoming_count: upcoming,
     joined: !!user && !!ctx.get('SELECT 1 x FROM community_members WHERE community_id=? AND user_id=?', c.id, user.id), demo: !!c.demo };

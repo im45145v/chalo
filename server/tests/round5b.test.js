@@ -23,7 +23,8 @@ const done = (ctx, host, users, o = {}) => {
   ctx.run(`UPDATE events SET status='completed' WHERE id=?`, ev.id);
   return L.getEvent(ctx, ev.id);
 };
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
+import { makePng } from './img.js';
+const PNG = makePng({ pad: 64 });
 const NOW = Date.parse('2026-12-20T06:00:00Z');
 const CAPS = [
 `Nandi Hills sunrise trek 🌄
@@ -212,6 +213,7 @@ test('R5.16 thanks: attended only, completed only, one per pair, anonymous unles
 // ------------------------------------------------------------------ 17. memories + album
 test('R5.17 memories and shared album: attendees only, 3 photos per user, 2 reports hide, delete own, no ids in listings', async () => {
   const ctx = fresh(); ctx.uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chalo-alb-')); const s = await server(ctx); const { host } = mkHost(ctx); const [a, b, no, c] = nu(ctx, 4);
+  for (const u of [b, c]) ctx.run('UPDATE users SET created_at=? WHERE id=?', new Date(ctx.nowMs() - 3 * 86400000).toISOString(), u.id); // reporters need an account at least a day old
   const ev = done(ctx, host, [a, b, c]); const [ta, tb, tn, tc] = [a, b, no, c].map((u) => tok(ctx, u));
   const mem = (await s.api('GET', '/me/memories', null, ta)).body; assert.equal(mem.count, 1); assert.equal(mem.memories[0].event.id, ev.id); assert.equal(mem.memories[0].can_upload, true);
   assert.equal((await s.api('GET', '/me/memories', null, tn)).body.count, 0);

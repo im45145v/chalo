@@ -18,7 +18,10 @@ export async function api(path, { method = 'GET', body, params } = {}) {
   if (!res.ok) {
     const e = data?.error || {};
     if (res.status === 401 && t && !path.startsWith('/auth/')) { setToken(null); try { window.dispatchEvent(new CustomEvent('chalo:expired')); } catch {} }
-    throw new ApiError(e.code || 'error', e.message || 'Something went wrong', res.status);
+    let msg = e.message || 'Something went wrong';
+    if (e.code === 'PRIORITY_WINDOW' && e.details?.priority_until) { try { const w = new Date(e.details.priority_until).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }); msg = `The host opened this plan to last time's crowd first. It opens to everyone on ${w}.`; } catch {} }
+    else if (res.status === 429) msg = e.code === 'REQUEST_LIMIT' || e.code === 'UPLOAD_LIMIT' || e.code?.startsWith('OTP') ? msg : 'Too many requests. Take a breath and try again in a minute.';
+    const ae = new ApiError(e.code || 'error', msg, res.status); ae.details = e.details; throw ae;
   }
   return data;
 }

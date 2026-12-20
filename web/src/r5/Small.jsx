@@ -43,11 +43,11 @@ export function Translate({ e, onText }) {
   const pick = async (k) => {
     setErr(''); if (!k || k === l) { setL(''); onText(null); return; }
     setBusy(true);
-    try { const d = await get(`/events/${e.id}/translate`, { lang: k }); const tx = d.description ?? d.translated?.description ?? d.text ?? d.translation; if (!tx) throw new Error(t('tr_fail')); onText({ description: tx, title: d.title ?? d.translated?.title }); setL(k); setDemo(d.demo_translation !== false); }
-    catch (x) { setErr(x.status === 404 ? t('tr_unavailable') : x.message); }
+    try { const d = await get(`/events/${e.id}/translate`, { lang: k }); const f = d.fields || {}; const tx = f.description; if (!tx) throw new Error(t('tr_fail')); onText({ description: tx, title: f.title }); setL(k); setDemo(!!d.demo_translation); }
+    catch (x) { setErr(x.status === 404 || x.status === 400 ? t('tr_unavailable') : x.message); }
     setBusy(false);
   };
-  return <div className="r5-tr"><div className="chips" role="group" aria-label={t('tr_h')}>{[['hi', 'हिन्दी'], ['te', 'తెలుగు'], ['kn', 'ಕನ್ನಡ']].map(([k, n]) => <button key={k} className={'chip' + (l === k ? ' on' : '')} aria-pressed={l === k} disabled={busy} onClick={() => pick(k)}>{t('tr_read_in', { lang: n })}</button>)}{l && <button className="chip" onClick={() => pick('')}>{t('tr_original')}</button>}</div>
+  return <div className="r5-tr"><div className="chips wrapx" role="group" aria-label={t('tr_h')}>{[['hi', 'हिन्दी'], ['te', 'తెలుగు'], ['kn', 'ಕನ್ನಡ']].map(([k, n]) => <button key={k} className={'chip' + (l === k ? ' on' : '')} aria-pressed={l === k} disabled={busy} onClick={() => pick(k)}>{t('tr_read_in', { lang: n })}</button>)}{l && <button className="chip" onClick={() => pick('')}>{t('tr_original')}</button>}</div>
     {l && <div className="tiny muted" role="status">{demo ? t('tr_label_demo') : t('tr_label')} {t('tr_templates')}</div>}{err && <div className="tiny" role="alert" style={{ color: 'var(--error-text)' }}>{err}</div>}</div>;
 }
 
@@ -62,8 +62,8 @@ export function FamiliarLine({ e }) {
 /** "Hold my spot for next 4" on attended series plans. */
 export function HoldSpot({ e }) {
   const { t, showToast, user } = useApp(); const [held, setHeld] = useState(null); const [busy, setBusy] = useState(false);
-  const sid = e.series_id;
-  useEffect(() => { if (!sid || !user) return; safeGet('/me/holds').then((d) => { if (d) setHeld((d.holds || d.series || []).some((h) => (h.series_id || h.id) === sid)); }).catch(() => {}); }, [sid, user?.id]);
+  const sid = e.series?.id;
+  useEffect(() => { if (!sid || !user) return; safeGet('/me/holds').then((d) => { if (d) setHeld((d.holds || []).some((h) => h.series?.id === sid && h.holding !== false)); }).catch(() => {}); }, [sid, user?.id]);
   if (!sid || e.myRegistration?.state !== 'attended') return null;
   const go = async () => { setBusy(true); try { if (held) { await del(`/series/${sid}/hold`); setHeld(false); showToast(t('hold_released')); } else { await post(`/series/${sid}/hold`, { count: 4 }); setHeld(true); showToast(t('hold_done')); } } catch (x) { showToast(x.code === 'HOLD_LIMIT' ? t('hold_limit') : x.message, true); } setBusy(false); };
   return <section className="card pad"><h3>{t('hold_h')}</h3><p className="small muted" style={{ margin: '2px 0 8px' }}>{t('hold_note')}</p><button className={'btn block' + (held ? '' : ' primary') + (busy ? ' busy' : '')} disabled={busy} aria-pressed={!!held} onClick={go}>{held ? t('hold_release') : t('hold_btn')}</button></section>;

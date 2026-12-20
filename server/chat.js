@@ -34,14 +34,20 @@ export function msgView(ctx, m, viewerId, roles) {
 }
 const rolesOf = (ctx, roomId) => new Map(ctx.all('SELECT user_id, role FROM chat_memberships WHERE room_id=?', roomId).map((r) => [r.user_id, r.role]));
 
+/** Predicate: is this message hidden from `viewerId`? Things I blocked are always hidden; in crew rooms, things written by someone who blocked me AFTER the block are hidden too. */
+export function hiddenFor(ctx, room, viewerId) {
+  const iBlocked = new Set(ctx.all('SELECT blocked_id FROM blocks WHERE blocker_id=?', viewerId).map((b) => b.blocked_id));
+  const blockedMe = room.crew_id ? new Map(ctx.all('SELECT blocker_id, created_at FROM blocks WHERE blocked_id=?', viewerId).map((b) => [b.blocker_id, b.created_at])) : new Map();
+  return (m) => !!m.user_id && (iBlocked.has(m.user_id) || (blockedMe.has(m.user_id) && m.created_at >= blockedMe.get(m.user_id)));
+}
 export function listMessages(ctx, roomId, user, after = 0, limit = 100) {
   const room = getRoom(ctx, roomId); membership(ctx, roomId, user.id);
-  const blocked = new Set(ctx.all('SELECT blocked_id FROM blocks WHERE blocker_id=?', user.id).map((b) => b.blocked_id));
+  const hidden = hiddenFor(ctx, room, user.id);
   let rows;
   if (after > 0) rows = ctx.all('SELECT * FROM messages WHERE room_id=? AND seq>? ORDER BY seq LIMIT ?', roomId, after, limit);
   else rows = ctx.all('SELECT * FROM (SELECT * FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT ?) ORDER BY seq', roomId, limit);
   const roles = rolesOf(ctx, roomId);
-  const messages = rows.filter((m) => !blocked.has(m.user_id)).map((m) => msgView(ctx, m, user.id, roles));
+  const messages = rows.filter((m) => !hidden(m)).map((m) => msgView(ctx, m, user.id, roles));
   const last = rows.length ? rows[rows.length - 1].seq : after;
   return { messages, last_seq: last, room: { mode: room.mode, archived: !!room.archived, pinned_message_id: room.pinned_message_id, banner: room.banner } };
 }
@@ -155,7 +161,8 @@ export function removeFromRoom(ctx, roomId, user, targetId) {
 function crewSummary(ctx, room, user) {
   const crew = ctx.get('SELECT * FROM crews WHERE id=?', room.crew_id);
   const m = ctx.get('SELECT * FROM chat_memberships WHERE room_id=? AND user_id=?', room.id, user.id);
-  const last = ctx.get('SELECT * FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 1', room.id);
+  const hid = hiddenFor(ctx, room, user.id);
+  const last = ctx.all('SELECT * FROM messages WHERE room_id=? ORDER BY seq DESC LIMIT 20', room.id).find((m) => !hid(m));
   return { id: room.id, kind: 'crew', crew_id: crew.id, event_id: null, title: crew.name, cover: null, starts_at: null, event_status: null, mode: room.mode, archived: !!room.archived,
     banner: null, role: m.role, muted: !!m.muted, can_post: !room.archived, member_count: ctx.get('SELECT COUNT(*) n FROM chat_memberships WHERE room_id=? AND removed=0', room.id).n,
     last_message: last ? { body: last.body, type: last.type, created_at: last.created_at, seq: last.seq } : null };

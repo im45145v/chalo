@@ -133,11 +133,11 @@ export const NEEDS_NATIVE_REVIEW = { te: true, kn: true };
 export function loadLang(l) {
   if (l !== 'te' && l !== 'kn') return Promise.resolve();
   if (Object.keys(DICT[l]).length) return Promise.resolve();
-  return (l === 'te' ? import('./i18n.te.js') : import('./i18n.kn.js')).then((m) => { DICT[l] = m.default; });
+  return Promise.all(l === 'te' ? [import('./i18n.te.js'), import('./i18n.te.r5.js')] : [import('./i18n.kn.js'), import('./i18n.kn.r5.js')]).then(([m, r5]) => { DICT[l] = { ...m.default, ...r5.default }; });
 }
 const NEEDS = ['aap_in'];
 /** Share of English UI keys a locale has translated. Hinglish is complete by design (facts stay English). */
-export function uiCoverage(lang) { if (lang === 'en' || lang === 'hi') return 100; const keys = Object.keys(EN); const n = Object.keys(DICT[lang] || {}).length || ({ te: 246, kn: 246 })[lang] || 0; return Math.round((n / keys.length) * 100); }
+export function uiCoverage(lang) { if (lang === 'en' || lang === 'hi') return 100; const keys = Object.keys(EN); const n = Object.keys(DICT[lang] || {}).length || ({ te: 246 + 275, kn: 246 + 275 })[lang] || 0; return Math.round((n / keys.length) * 100); }
 
 const fill = (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (v[k] === undefined || v[k] === null ? '' : String(v[k]))) : s);
 if (typeof window !== 'undefined') window.__missingKeys = window.__missingKeys || new Set();

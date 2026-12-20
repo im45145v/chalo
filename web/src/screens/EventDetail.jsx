@@ -142,10 +142,11 @@ export default function EventDetail({ previewEvent }) {
   const [rated, setRated] = useState(false);
   const [explainX, setExplainX] = useState(() => { try { return localStorage.getItem(dismissedKey) === '1'; } catch { return false; } });
   const token = sp.get('t'); const inv = sp.get('inv'); const [trans, setTrans] = useState(null);
-  const load = useCallback(() => { if (preview) return Promise.resolve(); return swr('/events/' + slug, token || inv ? { t: token, inv } : undefined, `ev_${slug}_${user?.id || 'anon'}${inv ? '_i' : ''}`, (d) => { const ev = d.event || d; setE(ev); setTitle(ev.title, ev.description); }).catch((x) => { setErr((o) => o || x.message); }); }, [slug, user?.id, preview, token, inv]);
+  const load = useCallback(() => { if (preview) return Promise.resolve(); return swr('/events/' + slug, token || inv ? { t: token, inv } : undefined, `ev_${slug}_${user?.id || 'anon'}${inv ? '_i' : ''}`, (d) => { const ev = d.event || d; setE(ev); setTitle(ev.title, ev.description); }).catch((x) => { setErr((o) => o || (x.status === 404 ? '__404' : x.message)); }); }, [slug, user?.id, preview, token, inv]);
   useEffect(() => { if (preview) { setE(previewEvent); return; } setE(null); setErr(''); load(); }, [load, preview, previewEvent]);
   const deepConfirm = sp.get('confirm') === '1';
   useEffect(() => { if (deepConfirm && e && e.myRegistration && ['maybe', 'waitlist'].includes(e.myRegistration.state) && ['published', 'confirmed'].includes(e.status)) setSheet('confirm'); }, [deepConfirm, e?.id, e?.myRegistration?.state]);
+  if (err === '__404' && !e) return <div className="page notabs"><Link to="/" className="back" aria-label={t('back')}><I.back /></Link><div className="card pad" role="status" style={{ textAlign: 'center', marginTop: 24 }}><div style={{ fontSize: 40 }} aria-hidden="true">🫖</div><h1 style={{ fontSize: 22 }}>{t('ev_nf_h')}</h1><p className="small muted">{t('ev_nf_note')}</p><Link className="btn primary block" to="/">{t('ev_nf_cta')}</Link></div></div>;
   if (err && !e) return <div className="page notabs"><Link to="/" className="back" aria-label={t('back')}><I.back /></Link><div className="banner bad" role="alert">{err}</div></div>;
   if (!e) return <DetailSkeleton />;
 
@@ -248,6 +249,7 @@ export default function EventDetail({ previewEvent }) {
           {invOk && <div className="banner ok" role="status"><b>{t('inv_landing', { name: guest.inviter_first_name || t('a_friend') })}</b> {t('inv_landing_note')}</div>}
           {guest && !guest.valid && inv && !st && <div className="banner info small" role="status">{t('inv_invalid')}</div>}
           {e.early_access_until && !over && <div className="banner info small" role="status"><span className="tag haldi" style={{ marginRight: 6 }}>{t('early_look')}</span>{t('early_look_note')}</div>}
+          {e.priority_until && new Date(e.priority_until) > new Date() && !over && <div className="banner info small" role="status">{t('prio_note', { when: fmtWhen(e.priority_until) })}</div>}
           {showDecide && <DecideCard deadline={deadline} needed={need} to={null} />}
           {showDecide && <button className="btn primary block" onClick={() => setSheet('confirm')}>{t('confirm_now')}</button>}
           <div className="card pad">

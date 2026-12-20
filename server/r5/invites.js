@@ -14,7 +14,7 @@ export function createInvite(ctx, user, ev, baseUrl) {
     ctx.run('INSERT INTO invites(id,event_id,inviter_id,token,created_at) VALUES (?,?,?,?,?)', id, ev.id, user.id, token(9), ctx.nowISO());
     inv = ctx.get('SELECT * FROM invites WHERE id=?', id);
   }
-  const url = `${baseUrl}/e/${ev.slug}?inv=${inv.token}` + (ev.visibility === 'unlisted' ? `&t=${ev.share_token}` : '');
+  const url = `${baseUrl}/e/${ev.slug}?inv=${inv.token}`; // the inv token alone grants view of this one event until redeemed or expired; never embed the share token
   return { url, token: inv.token, invite: { id: inv.id, redeemed: false } };
 }
 
@@ -26,7 +26,7 @@ export function inviteInfo(ctx, ev, tok) {
   const inviter = L.getUser(ctx, inv.inviter_id), ireg = ctx.get('SELECT state FROM registrations WHERE event_id=? AND user_id=?', ev.id, inv.inviter_id);
   const open = L.OPEN_EVENT.includes(ev.status) && ev.starts_at > ctx.nowISO();
   let reason = null;
-  if (inv.redeemed_at) reason = 'INVITE_USED'; else if (!ireg || !['sure', 'attended'].includes(ireg.state)) reason = 'INVITER_NOT_GOING'; else if (!open) reason = 'EVENT_NOT_OPEN';
+  if (inv.redeemed_at) reason = 'INVITE_USED'; else if (Date.parse(inv.created_at) + L.INVITE_TTL_MS <= ctx.nowMs()) reason = 'INVITE_EXPIRED'; else if (!ireg || !['sure', 'attended'].includes(ireg.state)) reason = 'INVITER_NOT_GOING'; else if (!open) reason = 'EVENT_NOT_OPEN';
   return { valid: !reason, inviter_first_name: firstName(inviter?.name), can_join: !reason, reason, women_only: ev.gender_rule === 'women_only' };
 }
 
@@ -40,6 +40,7 @@ export function applyInvite(ctx, user, ev, tok) {
   if (!reg || !L.ACTIVE_REG.includes(reg.state)) return { applied: false, reason: 'NOT_REGISTERED' };
   if (inv.guest_user_id === user.id) return { applied: true, reason: null };
   if (inv.redeemed_at) return { applied: false, reason: 'INVITE_USED' };
+  if (Date.parse(inv.created_at) + L.INVITE_TTL_MS <= ctx.nowMs()) return { applied: false, reason: 'INVITE_EXPIRED' };
   const ireg = ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', ev.id, inv.inviter_id);
   if (!ireg || ireg.state !== 'sure') return { applied: false, reason: 'INVITER_NOT_GOING' };
   if (reg.invited_by || reg.created_at < inv.created_at) return { applied: false, reason: 'ALREADY_JOINED' };

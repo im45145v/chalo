@@ -68,7 +68,7 @@ export const roomOfCrew = (ctx, crewId) => ctx.get('SELECT * FROM chat_rooms WHE
 export function crewView(ctx, crew, viewer) {
   const my = myRow(ctx, crew.id, viewer.id);
   const members = ctx.all(`SELECT u.*, m.state FROM crew_members m JOIN users u ON u.id=m.user_id WHERE m.crew_id=? AND m.state IN ('invited','member')`, crew.id)
-    .filter((u) => u.id === viewer.id || !ctx.get('SELECT 1 x FROM blocks WHERE blocker_id=? AND blocked_id=?', viewer.id, u.id))
+    .filter((u) => u.id === viewer.id || !blockedPair(ctx, viewer.id, u.id))
     .map((u) => ({ first_name: firstName(u.name), initial: lastInitial(u.name), avatar: jparse(u.avatar, null), state: u.state, is_me: u.id === viewer.id }));
   const room = my?.state === 'member' ? roomOfCrew(ctx, crew.id) : null;
   const src = crew.source_event_id ? ctx.get('SELECT title FROM events WHERE id=?', crew.source_event_id) : null;
@@ -133,8 +133,10 @@ export function proposePlan(ctx, user, crewId, body) {
   if (room) L.sysMsg(ctx, room.id, `${firstName(user.name)} proposed a plan: ${r.title}. It is on the request board; tap +1 to back it.`);
   return { request: requestView(ctx, r, user) };
 }
+export const CREW_INVITES_PER_WEEK = 2;
 export function inviteToEvent(ctx, user, crewId, ev) {
   const crew = mustCrew(ctx, crewId); needMember(ctx, crewId, user);
+  if (ctx.get(`SELECT COUNT(*) n FROM event_nudges WHERE kind=? AND sent_at>?`, 'crew_invite:' + crewId, new Date(ctx.nowMs() - 7 * 86400000).toISOString()).n >= CREW_INVITES_PER_WEEK) throw err(429, 'CREW_INVITE_LIMIT', `A crew can suggest up to ${CREW_INVITES_PER_WEEK} plans a week.`);
   if (!ctx.run('INSERT OR IGNORE INTO event_nudges(event_id,kind,sent_at) VALUES (?,?,?)', ev.id, 'crew_invite:' + crewId, ctx.nowISO()).changes) throw err(409, 'ALREADY_INVITED', 'Your crew was already invited to this plan');
   let n = 0;
   for (const m of ctx.all(`SELECT user_id FROM crew_members WHERE crew_id=? AND state='member' AND user_id<>?`, crewId, user.id)) {

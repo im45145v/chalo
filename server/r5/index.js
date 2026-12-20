@@ -16,8 +16,15 @@ import * as MISC from './misc.js';
 import { importText } from './import_text.js';
 import { lintDraft } from './lint.js';
 import { parseNl } from './nl.js';
+import { measureJson } from '../jsonguard.js';
 
 export { parseNl };
+/** Reject oversized drafts BEFORE any regex work: <= 20k characters of text in total, <= 5k per field. */
+export const LINT_MAX_TOTAL = 20000, LINT_MAX_FIELD = 5000;
+function assertDraftSize(d) {
+  try { measureJson(d, { maxString: LINT_MAX_FIELD, maxTotal: LINT_MAX_TOTAL, maxNodes: 500, maxDepth: 4 }); }
+  catch (e) { throw err(e.status === 400 ? 400 : 413, e.status === 400 ? 'VALIDATION' : 'TOO_LARGE', 'draft is too large: at most 20000 characters in total, 5000 per field'); }
+}
 /** async-safe wrapper (Express 5 forwards rejected promises to the error middleware) */
 const ha = (fn) => async (req, res, next) => { try { const r = await fn(req, res, next); if (r !== undefined && !res.headersSent) res.json(r); } catch (e) { next(e); } };
 
@@ -57,7 +64,9 @@ export function mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, 
     occurrences: ctx.all('SELECT * FROM events WHERE series_id=? ORDER BY series_index, starts_at', s.id).map((e) => ({ id: e.id, slug: e.slug, index: e.series_index, starts_at: e.starts_at, status: e.status, series_state: e.series_state, auto_publish_at: e.auto_publish_at })) })) }; }));
   r.get('/series/:id', h((req) => {
     const s = ctx.get('SELECT * FROM event_series WHERE id=?', req.params.id); if (!s) throw err(404, 'SERIES_NOT_FOUND', 'Series not found');
-    const occ = ctx.all(`SELECT * FROM events WHERE series_id=? AND status IN ('published','confirmed','full','running','completed') AND visibility='public' ORDER BY starts_at`, s.id).map(cardOf(req));
+    const occ = ctx.all(`SELECT * FROM events WHERE series_id=? AND status IN ('published','confirmed','full','running','completed') AND visibility='public' ORDER BY starts_at`, s.id).filter((e) => L.canView(ctx, e, req.user, null)).map(cardOf(req));
+    const ownerView = !!req.user && (!!req.user.is_admin || !!ctx.get('SELECT 1 x FROM hosts h WHERE h.id=? AND (h.user_id=? OR EXISTS (SELECT 1 FROM host_members m WHERE m.host_id=h.id AND m.user_id=?))', s.host_id, req.user.id, req.user.id));
+    if (!occ.length && !ownerView) throw err(404, 'SERIES_NOT_FOUND', 'Series not found'); // nothing visible to this viewer: do not leak the series title
     return { series: SER.seriesView(ctx, s), occurrences: occ, holds_available: occ.some((o) => !['completed', 'running'].includes(o.status)) || ctx.get(`SELECT COUNT(*) n FROM events WHERE series_id=? AND status='draft'`, s.id).n > 0,
       my_hold: req.user ? SER.myHold(ctx, req.user, s.id) : null, max_holds: SER.MAX_HOLDS };
   }));
@@ -80,7 +89,7 @@ export function mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, 
   r.post('/crews/:id/leave', h((req) => CREW.leaveCrew(ctx, need(req), req.params.id)));
   r.patch('/crews/:id', h((req) => ({ crew: CREW.renameCrew(ctx, need(req), req.params.id, req.body?.name) })));
   r.post('/crews/:id/propose-plan', h((req, res) => { const out = CREW.proposePlan(ctx, need(req), req.params.id, req.body); res.status(201); return out; }));
-  r.post('/crews/:id/invite-to-event', h((req) => { const u = need(req); const ev = resolveEvent(req.body?.event_id || ''); L.assertCanView(ctx, ev, u, null); return CREW.inviteToEvent(ctx, u, req.params.id, ev); }));
+  r.post('/crews/:id/invite-to-event', h((req) => { const u = need(req); if (req.body?.event_id != null && typeof req.body.event_id !== 'string') throw err(400, 'VALIDATION', 'event_id must be text'); const ev = resolveEvent(req.body?.event_id || ''); L.assertCanView(ctx, ev, u, null); return CREW.inviteToEvent(ctx, u, req.params.id, ev); }));
   r.get('/admin/crews', h((req) => { needAdmin(req); return CREW.adminCrews(ctx); }));
   r.post('/admin/crews/:id/dissolve', h((req) => { const a = needAdmin(req); const c = ctx.get('SELECT * FROM crews WHERE id=?', req.params.id); if (!c) throw err(404, 'CREW_NOT_FOUND', 'Crew not found'); L.audit(ctx, a.id, 'crew.dissolve', 'crew', c.id, null); return CREW.dissolveCrew(ctx, c, 'admin'); }));
 
@@ -101,10 +110,11 @@ export function mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, 
   r.post('/host/events/import-text', ha(async (req) => {
     hostRow(req);
     const text = req.body?.text;
-    if (typeof text !== 'string' || text.trim().length < 10 || text.length > 6000) throw err(400, 'VALIDATION', 'text required (10 to 6000 characters)');
+    if (typeof text === 'string' && text.length > 6000) throw err(413, 'TOO_LARGE', 'text must be at most 6000 characters');
+    if (typeof text !== 'string' || text.trim().length < 10) throw err(400, 'VALIDATION', 'text required (10 to 6000 characters)');
     return importText(text, { nowMs: ctx.nowMs(), env: ctx.env });
   }));
-  r.post('/host/events/lint', h((req) => { hostRow(req); const d = req.body?.draft; if (!d || typeof d !== 'object') throw err(400, 'VALIDATION', 'draft object required'); return lintDraft(d); }));
+  r.post('/host/events/lint', h((req) => { hostRow(req); const d = req.body?.draft; if (!d || typeof d !== 'object' || Array.isArray(d)) throw err(400, 'VALIDATION', 'draft object required'); assertDraftSize(d); return lintDraft(d); }));
   r.get('/admin/flagged-events', h((req) => { needAdmin(req);
     const rows = ctx.all(`SELECT * FROM events WHERE risk_flags IS NOT NULL AND risk_dismissed=0 AND status<>'cancelled' ORDER BY created_at DESC LIMIT 200`);
     return { events: rows.map((e) => ({ id: e.id, slug: e.slug, title: e.title, status: e.status, host: S.hostSummary(ctx, e.host_id) && { handle: ctx.get('SELECT handle FROM hosts WHERE id=?', e.host_id).handle }, flags: jparse(e.risk_flags, []), starts_at: e.starts_at })), count: rows.length }; }));
@@ -125,5 +135,7 @@ export function mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, 
   r.get('/events/:id/album', h((req) => SOC.listAlbum(ctx, need(req), resolveEvent(req.params.id))));
   r.delete('/album/photos/:id', h((req) => SOC.removeAlbumPhoto(ctx, need(req), req.params.id)));
   r.post('/album/photos/:id/report', h((req) => SOC.reportAlbumPhoto(ctx, need(req), req.params.id, req.body?.reason)));
+  r.post('/album/photos/:id/appeal', h((req) => SOC.appealAlbumPhoto(ctx, need(req), req.params.id)));
+  r.post('/admin/album-photos/:id/restore', h((req) => SOC.restoreAlbumPhoto(ctx, needAdmin(req), req.params.id)));
   r.get('/admin/album-reports', h((req) => { needAdmin(req); return SOC.adminAlbumReports(ctx); }));
 }

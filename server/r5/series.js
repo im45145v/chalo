@@ -5,8 +5,14 @@ import * as E from '../events.js';
 
 export const MAX_OCCURRENCES = 8, MAX_HOLDS = 4, PRIORITY_HOURS = 24, STEP_DAYS = { weekly: 7, fortnightly: 14 };
 
+export const MAX_OPEN_SERIES_DRAFTS = 20;
 export function createSeries(ctx, host, hostUser, b) {
-  if (!STEP_DAYS[b.freq]) throw err(400, 'VALIDATION', 'freq must be weekly or fortnightly');
+  if (typeof b.freq !== 'string' || !STEP_DAYS[b.freq]) throw err(400, 'VALIDATION', 'freq must be weekly or fortnightly');
+  if (b.title != null && typeof b.title !== 'string') throw err(400, 'VALIDATION', 'title must be text');
+  if (typeof b.starts_at !== 'string') throw err(400, 'VALIDATION', 'starts_at (first occurrence) is required');
+  if (b.ends_at != null && typeof b.ends_at !== 'string') throw err(400, 'VALIDATION', 'ends_at must be a date string');
+  if (b.duration_min != null && typeof b.duration_min !== 'number' && typeof b.duration_min !== 'string') throw err(400, 'VALIDATION', 'duration_min must be a number');
+  if (typeof b.count !== 'number' && typeof b.count !== 'string') throw err(400, 'VALIDATION', 'count must be a whole number');
   const count = Number(b.count);
   if (!Number.isInteger(count) || count < 2 || count > MAX_OCCURRENCES) throw err(400, 'VALIDATION', `count must be a whole number from 2 to ${MAX_OCCURRENCES}`);
   const s0 = Date.parse(b.starts_at);
@@ -14,6 +20,7 @@ export function createSeries(ctx, host, hostUser, b) {
   let dur;
   if (b.ends_at) dur = Date.parse(b.ends_at) - s0; else if (b.duration_min) dur = Number(b.duration_min) * 60000;
   if (!(dur > 0)) throw err(400, 'VALIDATION', 'ends_at or duration_min is required');
+  if (ctx.get(`SELECT COUNT(*) n FROM events WHERE host_id=? AND status='draft' AND series_id IS NOT NULL`, host.id).n + count > MAX_OPEN_SERIES_DRAFTS) throw err(429, 'DRAFT_LIMIT', `You can have up to ${MAX_OPEN_SERIES_DRAFTS} unpublished series sessions at a time. Publish or skip some first.`);
   return L.tx(ctx, () => {
     const sid = uuid(), now = ctx.nowMs();
     ctx.run('INSERT INTO event_series(id,host_id,title,freq,count,auto_confirm,created_at) VALUES (?,?,?,?,?,?,?)', sid, host.id, maskField(String(b.title || '').slice(0, 120), 'title').text, b.freq, count, b.auto_confirm ? 1 : 0, ctx.nowISO());
@@ -148,8 +155,9 @@ E.publishHooks.push(onPublish);
 
 export function runAgain(ctx, user, ev, b = {}) {
   if (ev.status !== 'completed') throw err(409, 'NOT_COMPLETED', 'You can run a plan again once it is completed');
-  const s = Date.parse(b.starts_at);
+  const s = typeof b.starts_at === 'string' ? Date.parse(b.starts_at) : NaN;
   if (isNaN(s) || s <= ctx.nowMs() + 2 * HOUR) throw err(400, 'VALIDATION', 'starts_at must be a future date and time');
+  if (ctx.get(`SELECT 1 x FROM events WHERE priority_from_event_id=? AND status<>'cancelled'`, ev.id)) throw err(409, 'RUN_AGAIN_EXISTS', 'You already ran this plan again. Edit that one instead.');
   const n = E.cloneEvent(ctx, ev, { starts_at: b.starts_at, extra: { priority_from_event_id: ev.id } });
   let out = n, warnings = [];
   if (b.publish) { const r = E.publishEvent(ctx, n, user.id); out = r.event; warnings = r.warnings; }
@@ -176,10 +184,13 @@ export function saveTemplate(ctx, host, ev, name) {
 export const templateView = (t) => { const d = jparse(t.data, {}); return { id: t.id, name: t.name, title: d.title, category: d.category, area: d.area, price_paise: d.price_paise, min_seats: d.min_seats, max_seats: d.max_seats, duration_min: d._duration_min, created_at: t.created_at }; };
 export function createFromTemplate(ctx, host, tpl, b = {}) {
   const d = jparse(tpl.data, {});
-  const s = Date.parse(b.starts_at);
+  const s = typeof b.starts_at === 'string' ? Date.parse(b.starts_at) : NaN;
   if (isNaN(s)) throw err(400, 'VALIDATION', 'starts_at is required');
   const dur = d._duration_min || 120; delete d._duration_min;
-  const body = { ...d, starts_at: new Date(s).toISOString(), ends_at: b.ends_at ? new Date(Date.parse(b.ends_at)).toISOString() : new Date(s + dur * 60000).toISOString() };
+  const e = b.ends_at == null || b.ends_at === '' ? NaN : (typeof b.ends_at === 'string' ? Date.parse(b.ends_at) : NaN);
+  if (b.ends_at != null && b.ends_at !== '' && isNaN(e)) throw err(400, 'VALIDATION', 'ends_at must be a valid date');
+  if (b.title != null && typeof b.title !== 'string') throw err(400, 'VALIDATION', 'title must be text');
+  const body = { ...d, starts_at: new Date(s).toISOString(), ends_at: !isNaN(e) ? new Date(e).toISOString() : new Date(s + dur * 60000).toISOString() };
   if (b.title) body.title = b.title;
   return E.createDraft(ctx, host, body);
 }

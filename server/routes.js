@@ -23,6 +23,26 @@ import { parseNl } from './r5/nl.js';
 
 const h = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r !== undefined && !res.headersSent) res.json(r); } catch (e) { next(e); } };
 
+/** prefs: whitelisted keys only, booleans / small enums, <= 2KB. Unknown keys are rejected so nobody can park blobs in their profile. */
+export const PREF_KEYS = {
+  hide_familiar: 'bool', show_familiar_women_only: 'bool', accept_thanks: 'bool', notify_whatsapp: 'bool', notify_sms: 'bool', notify_email: 'bool', notify_push: 'bool', quiet_hours: 'bool',
+  weekly_digest: 'bool', marketing: 'bool', locale: ['en', 'hinglish', 'hi', 'hi-Latn', 'te', 'kn'], notify_radius: 'radius', notify_radius_km: 'radius', channels: 'channels', theme: ['light', 'dark', 'system'],
+};
+export function validatePrefs(p) {
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) throw err(400, 'VALIDATION', 'prefs object');
+  if (JSON.stringify(p).length > 2048) throw err(413, 'TOO_LARGE', 'prefs must be at most 2KB');
+  const out = {};
+  for (const [k, v] of Object.entries(p)) {
+    const spec = Object.hasOwn(PREF_KEYS, k) ? PREF_KEYS[k] : undefined;
+    if (!spec) throw err(400, 'VALIDATION', `unknown pref "${k}"; allowed: ${Object.keys(PREF_KEYS).join(', ')}`);
+    if (spec === 'bool') { if (typeof v !== 'boolean') throw err(400, 'VALIDATION', `pref ${k} must be true or false`); }
+    else if (spec === 'channels') { if (typeof v !== 'object' || v === null || Array.isArray(v) || Object.entries(v).some(([ck, cv]) => !['whatsapp', 'sms', 'email', 'push'].includes(ck) || typeof cv !== 'boolean')) throw err(400, 'VALIDATION', 'pref channels must be {whatsapp,sms,email,push: true|false}'); }
+    else if (spec === 'radius') { if (v !== null && (!Number.isInteger(v) || v < 1 || v > 100)) throw err(400, 'VALIDATION', `pref ${k} must be a whole number 1-100 or null`); }
+    else if (!spec.includes(v)) throw err(400, 'VALIDATION', `pref ${k} must be one of ${spec.join('|')}`);
+    out[k] = v;
+  }
+  return out;
+}
 export function buildRouter(ctx) {
   const r = express.Router();
 
@@ -81,7 +101,7 @@ export function buildRouter(ctx) {
       if (name.length > 60) throw err(400, 'VALIDATION', 'name too long');
       cleanName(name);
       if (b.gender != null && !['female', 'male', 'other'].includes(b.gender)) throw err(400, 'VALIDATION', 'gender must be female|male|other');
-      if (b.dob) { const a = ageFromDob(b.dob, ctx.nowMs()); if (a == null) throw err(400, 'VALIDATION', 'bad dob'); if (a < 18) throw err(403, 'UNDERAGE', 'Chalo is for 18+'); }
+      if (b.dob) { if (typeof b.dob !== 'string') throw err(400, 'VALIDATION', 'bad dob'); const a = ageFromDob(b.dob, ctx.nowMs()); if (a == null) throw err(400, 'VALIDATION', 'bad dob'); if (a < 18) throw err(403, 'UNDERAGE', 'Chalo is for 18+'); }
       else if (!b.adult_confirmed) throw err(400, 'ADULT_REQUIRED', 'Please confirm you are 18+');
       if (b.city_id && !ctx.get('SELECT 1 x FROM cities WHERE id=?', b.city_id)) throw err(400, 'VALIDATION', 'unknown city_id');
       const id = uuid();
@@ -105,12 +125,12 @@ export function buildRouter(ctx) {
       if (u.gender && u.gender !== b.gender) throw err(409, 'GENDER_LOCKED', 'Gender cannot be changed once set (it keeps women-only plans safe). Contact support if this is a mistake.');
       sets.gender = b.gender;
     }
-    if (b.dob !== undefined) { const a = ageFromDob(b.dob, ctx.nowMs()); if (a == null || a < 18) throw err(400, 'VALIDATION', 'dob must make you 18+'); sets.dob = b.dob; }
+    if (b.dob !== undefined) { if (typeof b.dob !== 'string') throw err(400, 'VALIDATION', 'dob must be YYYY-MM-DD'); const a = ageFromDob(b.dob, ctx.nowMs()); if (a == null || a < 18) throw err(400, 'VALIDATION', 'dob must make you 18+'); sets.dob = b.dob; }
     const warnings = [];
-    if (b.bio !== undefined) { const m = maskField(String(b.bio).slice(0, 300), 'bio'); sets.bio = m.text; if (m.warning) warnings.push(m.warning); }
-    if (b.language !== undefined) { if (!isSupportedLocale(b.language)) throw err(400, 'VALIDATION', 'language must be en|hinglish|hi-Latn|te|kn'); sets.language = b.language === 'hinglish' ? 'hinglish' : normalizeLocale(b.language); }
-    if (b.city_id !== undefined) { if (b.city_id && !ctx.get('SELECT 1 x FROM cities WHERE id=?', b.city_id)) throw err(400, 'VALIDATION', 'unknown city'); sets.city_id = b.city_id; }
-    if (b.prefs !== undefined) { if (typeof b.prefs !== 'object' || b.prefs === null) throw err(400, 'VALIDATION', 'prefs object'); sets.prefs = JSON.stringify({ ...jparse(u.prefs, {}), ...b.prefs }); }
+    if (b.bio !== undefined) { if (typeof b.bio !== 'string') throw err(400, 'VALIDATION', 'bio must be text'); const m = maskField(String(b.bio).slice(0, 300), 'bio'); sets.bio = m.text; if (m.warning) warnings.push(m.warning); }
+    if (b.language !== undefined) { if (typeof b.language !== 'string' || !isSupportedLocale(b.language)) throw err(400, 'VALIDATION', 'language must be en|hinglish|hi-Latn|te|kn'); sets.language = b.language === 'hinglish' ? 'hinglish' : normalizeLocale(b.language); }
+    if (b.city_id !== undefined) { if (b.city_id !== null && typeof b.city_id !== 'string') throw err(400, 'VALIDATION', 'city_id must be text'); if (b.city_id && !ctx.get('SELECT 1 x FROM cities WHERE id=?', b.city_id)) throw err(400, 'VALIDATION', 'unknown city'); sets.city_id = b.city_id; }
+    if (b.prefs !== undefined) { sets.prefs = JSON.stringify({ ...jparse(u.prefs, {}), ...validatePrefs(b.prefs) }); }
     if (b.home_lat !== undefined || b.home_lng !== undefined) {
       if (b.home_lat === null) { sets.home_lat = null; sets.home_lng = null; }
       else { const la = strictCoord(b.home_lat, 90, 'home_lat'), ln = strictCoord(b.home_lng, 180, 'home_lng'); sets.home_lat = roundCoord(la); sets.home_lng = roundCoord(ln); }
@@ -409,7 +429,7 @@ export function buildRouter(ctx) {
   }));
   r.get('/hosts/:handle', h((req) => {
     const ho = ctx.get('SELECT * FROM hosts WHERE handle=?', req.params.handle); if (!ho) throw err(404, 'NOT_FOUND', 'Host not found');
-    const upcoming = ctx.all(`SELECT * FROM events WHERE host_id=? AND status IN ('published','confirmed','full') AND visibility='public' ORDER BY starts_at`, ho.id).map((e) => S.eventCard(ctx, e, req.user));
+    const upcoming = ctx.all(`SELECT * FROM events WHERE host_id=? AND status IN ('published','confirmed','full') AND visibility='public' ORDER BY starts_at`, ho.id).filter((e) => L.canView(ctx, e, req.user, null)).map((e) => S.eventCard(ctx, e, req.user));
     const reviews = ctx.all(`SELECT rv.rating, rv.text, rv.created_at, u.name FROM reviews rv JOIN events e ON e.id=rv.event_id JOIN users u ON u.id=rv.user_id WHERE e.host_id=? ORDER BY rv.created_at DESC LIMIT 10`, ho.id).map((x) => ({ rating: x.rating, text: x.text, first_name: firstName(x.name), created_at: x.created_at }));
     const past = ctx.get(`SELECT COUNT(*) n FROM events WHERE host_id=? AND status='completed'`, ho.id).n;
     return { host: S.hostSummary(ctx, ho.id), upcoming, past_events_count: past, reviews, following: req.user ? !!ctx.get('SELECT 1 x FROM host_follows WHERE host_id=? AND user_id=?', ho.id, req.user.id) : false };

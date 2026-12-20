@@ -20,7 +20,7 @@ export default function Admin() {
   const verify = async (id) => { try { await post(`/admin/hosts/${id}/verify`); showToast('Host verified'); load(); } catch (e) { showToast(e.message, true); } };
   return (
     <>
-      <header className="topbar"><Link to="/me" className="back"><I.back /></Link><h1>Admin</h1></header>
+      <header className="topbar"><Link to="/me" className="back" aria-label="Back"><I.back /></Link><h1>Admin</h1></header>
       <main className="page stack">
         {err && <div className="banner bad">{err} (admin login needed)</div>}
         <h2>Reports queue</h2>

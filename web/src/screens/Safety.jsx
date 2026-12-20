@@ -11,7 +11,8 @@ export function ReportSheet({ type, id, onClose, userId, name }) {
   const go = async () => {
     if (!(await requireLogin())) return;
     try {
-      await post('/reports', { target_type: type, target_id: id, reason: reason + (note ? ': ' + note : '') });
+      const why = reason + (note ? ': ' + note : '');
+      if (type === 'album_photo') await post(`/album/photos/${id}/report`, { reason: why }); else await post('/reports', { target_type: type, target_id: id, reason: why });
       if (alsoBlock && userId) await post('/blocks', { user_id: userId });
       showToast(t('report_sent')); onClose(alsoBlock);
     } catch (e) { showToast(e.message, true); }

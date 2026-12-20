@@ -14,8 +14,9 @@ import { fresh, mkUser, mkHost, mkEvent, server, login, H } from './helpers.js';
 
 const tok = async (s, u) => (await s.api('POST', '/dev/login-as', { phone: u.phone.slice(3) })).body.token;
 const tmpUploads = (ctx) => { ctx.uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chalo-up-')); return ctx.uploadDir; };
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
-const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 2)]);
+import { makePng, makeJpeg } from './img.js';
+const PNG = makePng({ pad: 64 });
+const JPG = makeJpeg({ pad: 64 });
 const upload = (s, token, body, type = 'image/png') => fetch(s.base + '/host/uploads', { method: 'POST', headers: { 'content-type': type, authorization: 'Bearer ' + token }, body });
 const evBody = (h = 100, o = {}) => ({ title: 'Clay hands', category: 'craft', area: 'Indiranagar', meeting_point: 'Gate 7', starts_at: new Date(Date.now() + h * H).toISOString(),
   ends_at: new Date(Date.now() + (h + 3) * H).toISOString(), min_seats: 4, max_seats: 8, price_paise: 50000, ...o });
@@ -94,7 +95,7 @@ test('R3.2 host photo upload: validation, serving, ownership, cover index, clean
   const up = await ok.json(); assert.match(up.url, /^\/uploads\/[a-f0-9]{32}\.png$/);
   assert.ok(fs.existsSync(path.join(dir, path.basename(up.url))));
   const got = await fetch(s.base.replace('/api', '') + up.url);
-  assert.equal(got.status, 200); assert.match(got.headers.get('cache-control'), /max-age=31536000/); assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(got.status, 200); assert.match(got.headers.get('cache-control'), /^public, max-age=3600$/); assert.equal(got.headers.get('x-content-type-options'), 'nosniff');
   assert.equal((await fetch(s.base.replace('/api', '') + '/uploads/..%2f..%2fapp.js')).status, 404); assert.equal((await fetch(s.base.replace('/api', '') + '/uploads/missing.png')).status, 404);
   const jpg = await (await upload(s, t1, JPG, 'image/jpeg')).json();
   // attach

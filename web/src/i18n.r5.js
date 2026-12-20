@@ -3,6 +3,9 @@ export const EN_R5 = {
   // Pakka / ticket
   x_of_y_in: '{x} of {y} in', your_ticket: 'Your ticket', share_ticket: 'Share ticket', save_image: 'Save image', copy_link: 'Copy link', link_copied: 'Link copied.',
   save: 'Save', ticket_share_text: 'I am in for {title} on Chalo. Join me:', ticket_sub: 'Seat locked on Chalo', ticket_alt: 'Ticket sticker for {title}, {x} of {y} in', ticket_note: 'Share it with your group so they can join too.',
+  prio_note: 'Priority window for last time\'s crowd until {when}. Everyone else can join after that.',
+  ev_nf_h: 'This plan is not available', ev_nf_note: 'It may have been removed, may not be open to you yet, or the link is wrong. Plenty more happening nearby.', ev_nf_cta: 'See plans near you',
+  contact_masked_warn: 'We hid a phone number or link in your plan. People talk in the Chalo chat after they join.',
   // invite
   invite_title: 'Invite your people', n_more_needed: '{n} more needed', plan_is_on: 'The plan is on', hosted_by: 'Hosted by {name}', invite_text_need: 'We need {n} more for {title} on Chalo. Join us:', invite_text: 'Join me for {title} on Chalo:',
   invite_alt: 'Invite card for {title}, {n} more needed', share_whatsapp: 'Share on WhatsApp', bring_one: 'Bring one friend', bring_one_note: 'You are Sure, so you can invite one friend. They get a link that adds them to this plan.',
@@ -34,7 +37,7 @@ export const EN_R5 = {
   // events
   hold_h: 'Keep coming?', hold_note: 'Hold a Maybe spot for the next 4 plans in this series. You confirm each one yourself.', hold_btn: 'Hold my spot for next 4', hold_release: 'Release my held spots', hold_done: 'Held. We will remind you before each one.', hold_released: 'Released.', hold_limit: 'You can hold up to 4 upcoming plans.',
   fam_known: '{n} people you have done events with', fam_first: '{n} first-timers', fam_prefs_h: 'Who is going', fam_hide: 'Hide familiar faces', fam_hide_note: 'Do not show how many people you have met before.', fam_women: 'Show familiar faces on women-only plans', fam_women_note: 'Off by default for privacy.',
-  tr_h: 'Translate', tr_read_in: 'Read in {lang}', tr_original: 'Show original', tr_label: 'Machine-translated.', tr_label_demo: 'Machine-translated (demo).', tr_templates: 'Refund and safety lines stay in approved wording.', tr_fail: 'Could not translate.', tr_unavailable: 'Translation is not available yet.',
+  tr_h: 'Translate', tr_read_in: 'Read in {lang}', tr_original: 'Show original', tr_label: 'Machine-translated.', tr_label_demo: 'Machine-translated (demo: the mock translator returns the original text).', tr_templates: 'Refund and safety lines stay in approved wording.', tr_fail: 'Could not translate.', tr_unavailable: 'Translation is not available yet.',
   // reliability / badges
   rel_new: 'New host', rel_events: '{n} events', rel_held: '{n}% held', rel_host_only: 'Only you can see this', rel_att_reliable: 'Reliable', rel_att_new: 'New', rel_att_flaky: 'Missed before',
   women_hosted: 'Women-hosted', women_hosted_note: 'Women-hosted is self-declared by the host.', after_work: 'After work', time_of_day: 'Time of day', tod_morning: 'Morning', tod_afternoon: 'Afternoon', tod_evening: 'Evening',

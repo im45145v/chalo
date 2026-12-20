@@ -49,7 +49,14 @@ export function audit(ctx, actor, action, type, id, meta) {
   ctx.run('INSERT INTO audit_log(actor,action,target_type,target_id,meta,created_at) VALUES (?,?,?,?,?,?)', actor, action, type, id, meta ? JSON.stringify(meta) : null, ctx.nowISO());
 }
 const cleanVars = (vars) => (vars ? Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, typeof v === 'string' ? stripUrls(v) : v])) : vars);
+/** Growth / social nudges: capped per recipient per day. Transactional types (payments, cancellations, reminders...) are never capped. */
+export const NON_TRANSACTIONAL = new Set(['same_again', 'run_again', 'request_fulfilled', 'request_expired', 'crew_offer', 'crew_event_invite', 'thanks', 'invite_joined']);
+export const DAILY_NUDGE_BUDGET = 5;
 function insertNotification(ctx, userId, type, title, body, eventId, data, template, vars) {
+  if (NON_TRANSACTIONAL.has(type)) {
+    const ph = [...NON_TRANSACTIONAL].map(() => '?').join(',');
+    if (ctx.get(`SELECT COUNT(*) n FROM notifications WHERE user_id=? AND type IN (${ph}) AND created_at>?`, userId, ...NON_TRANSACTIONAL, new Date(ctx.nowMs() - 24 * 3600000).toISOString()).n >= DAILY_NUDGE_BUDGET) return null;
+  }
   title = title == null ? title : stripUrls(title); body = body == null ? body : stripUrls(body); vars = cleanVars(vars); // no links in notifications, ever
   const id = uuid();
   const user = getUser(ctx, userId);
@@ -137,8 +144,14 @@ export function canView(ctx, ev, user, shareToken) {
   }
   if (ev.visibility !== 'unlisted') return true;
   if (typeof shareToken === 'string' && ev.share_token && safeEq(shareToken, ev.share_token)) return true;
-  if (typeof shareToken === 'string' && shareToken && ctx.get('SELECT 1 x FROM invites WHERE event_id=? AND token=?', ev.id, shareToken)) return true; // bring-one invite link
+  if (typeof shareToken === 'string' && shareToken && inviteGrantsView(ctx, ev, shareToken)) return true; // bring-one invite link: one event, until redeemed or expired
   return privileged || (!!user && !!ctx.get('SELECT 1 x FROM registrations WHERE event_id=? AND user_id=?', ev.id, user.id));
+}
+export const INVITE_TTL_MS = 14 * 24 * 3600000;
+/** An unredeemed, unexpired bring-one token grants view of exactly its own event (never the share token). */
+export function inviteGrantsView(ctx, ev, tok) {
+  const inv = ctx.get('SELECT * FROM invites WHERE event_id=? AND token=?', ev.id, tok);
+  return !!inv && !inv.redeemed_at && Date.parse(inv.created_at) + INVITE_TTL_MS > ctx.nowMs() && ev.starts_at > ctx.nowISO();
 }
 export function assertCanView(ctx, ev, user, shareToken) {
   if (!canView(ctx, ev, user, shareToken)) throw err(404, 'EVENT_NOT_FOUND', 'Event not found');

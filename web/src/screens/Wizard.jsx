@@ -120,7 +120,7 @@ export default function Wizard() {
   };
   const save = async () => {
     if (!(await requireLogin())) return null; setBusy(true);
-    try { const body = payload(); const d = savedId ? await patch('/host/events/' + savedId, body) : await post('/host/events', body); const e = d.event || d; setSavedId(e.id); setBusy(false); return e; }
+    try { const body = payload(); const d = savedId ? await patch('/host/events/' + savedId, body) : await post('/host/events', body); const e = d.event || d; setSavedId(e.id); setBusy(false); const mw = (d.warnings || []).find((w) => w.code === 'CONTACT_MASKED'); if (mw) showToast(t('contact_masked_warn')); return e; }
     catch (e) { showToast(e.code === 'LOCATION_OUT_OF_CITY' ? t('pin_outside', { city: city.name }) : e.message, true); setBusy(false); return null; }
   };
   const toPreview = async () => {
@@ -140,7 +140,7 @@ export default function Wizard() {
   };
   const applyPaste = (r) => {
     const d = r.draft || {}; const h = new Set(); const o = {}; const set = (k, v) => { if (v !== undefined && v !== null && v !== '') { o[k] = v; h.add(k); } };
-    set('title', d.title); set('description', d.description); if (CATS[d.category]) set('category', d.category);
+    const ct = String(d.title || '').replace(/^[^\p{L}\p{N}]+/u, '').split(/[.!?\n]|\s[-–|]\s/)[0].trim().slice(0, 70).replace(/\s+\S*$/, (m, i, str) => (str.length > 70 ? '' : m)); set('title', ct); set('description', d.description); if (CATS[d.category]) set('category', d.category);
     if (d.area && city.areas.some((a) => a[0] === d.area)) set('area', d.area);
     set('venue_name', d.venue_name); set('meeting_point', d.meeting_point);
     if (d.starts_at) set('starts', isoToLocalInput(d.starts_at)); if (d.ends_at) set('ends', isoToLocalInput(d.ends_at));

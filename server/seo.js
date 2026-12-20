@@ -1,6 +1,7 @@
 // Link-preview support: og/twitter meta injection into the SPA html + a generated cover-art SVG card.
 import { jparse, istWhen } from './util.js';
 import { parseEvent } from './events.js';
+import { canView } from './lifecycle.js';
 
 let coverSvg = null;
 try { coverSvg = (await import('../design/kit/covers.js')).coverSvg; } catch { coverSvg = null; }
@@ -76,10 +77,10 @@ export function eventMeta(ctx, ev, base, share) {
   return { title: `${e.title} — Chalo`, description, url: `${base}/e/${ev.slug}${share ? `?t=${ev.share_token}` : ''}`, image: `${base}/og/${ev.slug}.svg${share ? `?t=${ev.share_token}` : ''}` };
 }
 export function hostMeta(ctx, ho, base) {
-  const n = ctx.get(`SELECT COUNT(*) n FROM events WHERE host_id=? AND status IN ('published','confirmed','full') AND visibility='public'`, ho.id).n;
+  const n = ctx.all(`SELECT * FROM events WHERE host_id=? AND status IN ('published','confirmed','full') AND visibility='public'`, ho.id).filter((e) => canView(ctx, e, null, null)).length; // anonymous crawler view
   return { title: `${ho.display_name} on Chalo`, description: clip(`${ho.bio ? ho.bio + ' · ' : ''}${n} upcoming plan${n === 1 ? '' : 's'} on Chalo.`, 200), url: `${base}/h/${ho.handle}`, image: `${base}/og/host.svg` };
 }
 export function communityMeta(ctx, c, base) {
-  const n = ctx.all(`SELECT community_ids FROM events WHERE status IN ('published','confirmed','full') AND visibility='public' AND starts_at>?`, ctx.nowISO()).filter((e) => jparse(e.community_ids, []).includes(c.slug)).length;
+  const n = ctx.all(`SELECT * FROM events WHERE status IN ('published','confirmed','full') AND visibility='public' AND starts_at>?`, ctx.nowISO()).filter((e) => jparse(e.community_ids, []).includes(c.slug) && canView(ctx, e, null, null)).length;
   return { title: `${c.name} on Chalo`, description: clip(`${c.description ? c.description + ' · ' : ''}${n} upcoming plan${n === 1 ? '' : 's'} for ${c.name}.`, 200), url: `${base}/c/${c.slug}`, image: `${base}/og/host.svg` };
 }

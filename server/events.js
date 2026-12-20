@@ -108,6 +108,7 @@ export function validateEventInput(ctx, b, opts = {}) {
   // staff-only field: keeps a phone number (that is its purpose) but never links, UPI ids or handles
   if (has('emergency_contact')) { const r = maskField(str(b.emergency_contact, 600, 'emergency_contact'), 'emergency_contact', { allowPhone: true }); if (r.warning) warnings.push(r.warning); f.emergency_contact = r.text; }
   if (has('city_id')) {
+    if (b.city_id != null && typeof b.city_id !== 'string') throw err(400, 'VALIDATION', 'city_id must be text');
     if (b.city_id && !ctx.get('SELECT 1 x FROM cities WHERE id=?', b.city_id)) throw err(400, 'VALIDATION', 'unknown city_id');
     f.city_id = b.city_id || null;
   }
@@ -261,6 +262,9 @@ export function updateEvent(ctx, ev, body) {
   const ignored_fields = Object.keys(body).filter((k) => !KNOWN_BODY_KEYS.has(k));
   if (['completed', 'cancelled', 'running'].includes(ev.status)) throw err(409, 'EVENT_CLOSED', 'This event can no longer be edited');
   const same = (k) => (JSON_COLS.includes(k) ? JSON.stringify(fields[k]) === JSON.stringify(jparse(ev[k], null)) : String(fields[k]) === String(ev[k]));
+  if (ev.status === 'draft' && ev.source_request_id) {
+    for (const k of ['title', 'category', 'city_id', 'community_ids']) if (fields[k] !== undefined && !same(k)) throw err(409, 'REQUEST_LOCKED', `${k} is fixed by the plan request this draft fulfils until it is published`);
+  }
   if (ev.status !== 'draft') {
     for (const k of LOCKED_AFTER_PUBLISH) if (fields[k] !== undefined && !same(k)) throw err(409, 'FIELD_LOCKED', `${k} cannot change after publishing${k === 'starts_at' || k === 'ends_at' ? ' (use postpone for time changes)' : ''}`);
     if (fields.max_seats !== undefined && fields.max_seats < ev.max_seats) throw err(409, 'FIELD_LOCKED', 'max_seats can only increase after publishing');

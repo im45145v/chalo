@@ -8,6 +8,7 @@ import { ogSvg, injectMeta, eventMeta, hostMeta, communityMeta } from './seo.js'
 import { securityHeaders, compression, requestLogger, writeRateLimiter, logLine, safePath } from './hardening.js';
 import { resolveSession } from './session.js';
 import { canView } from './lifecycle.js';
+import { jsonGuard } from './jsonguard.js';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -19,16 +20,18 @@ export function createApp(ctx, { distDir, log = false, logSink = console.log, ra
   app.use(compression());
   app.use(requestLogger({ sink: logSink, enabled: log }));
   app.get('/healthz', (_req, res) => { ctx.get('SELECT 1 x'); res.set('Cache-Control', 'no-store').json({ ok: true, uptime_s: Math.round(process.uptime()), db: true }); });
-  const staticUploads = express.static(ctx.uploadDir, { maxAge: '365d', immutable: true, index: false, dotfiles: 'ignore', fallthrough: true,
-    setHeaders: (res) => { res.set('Cache-Control', 'public, max-age=31536000, immutable'); res.set('Content-Security-Policy', "default-src 'none'"); res.set('Cross-Origin-Resource-Policy', 'cross-origin'); } });
+  const staticUploads = express.static(ctx.uploadDir, { maxAge: '1h', immutable: false, index: false, dotfiles: 'ignore', fallthrough: true, etag: true,
+    setHeaders: (res) => { res.set('Cache-Control', 'public, max-age=3600'); res.set('X-Content-Type-Options', 'nosniff'); res.set('Content-Security-Policy', "default-src 'none'"); res.set('Cross-Origin-Resource-Policy', 'cross-origin'); } });
+  // hidden (moderated) album photos 404 immediately even though the file stays on disk for a possible restore
+  const hiddenGuard = (req, res, next) => { const u = '/uploads/' + path.basename(req.path); if (ctx.get('SELECT 1 x FROM album_photos WHERE url=? AND hidden=1', u)) return res.status(404).set('Cache-Control', 'no-store').end(); next(); };
   const noFile = (_req, res) => res.status(404).set('Cache-Control', 'no-store').end();
-  app.use('/uploads', staticUploads, noFile);
-  app.use('/api/uploads', staticUploads, noFile);
+  app.use('/uploads', hiddenGuard, staticUploads, noFile);
+  app.use('/api/uploads', hiddenGuard, staticUploads, noFile);
   // resolve the session first so the rate limiter can bucket per user (valid token) or per IP (missing/invalid token)
   app.use((req, _res, next) => { try { if (req.path.startsWith('/api/')) req.user = resolveSession(ctx, req); } catch (e) { return next(e); } next(); });
   if (rateLimit !== false) app.use(writeRateLimiter(rateLimit || {}));
-  app.use(express.json({ limit: '2mb' }));
-  app.use('/api', buildRouter(ctx));
+  app.use(express.json({ limit: '256kb' }));
+  app.use('/api', jsonGuard(), buildRouter(ctx));
   app.use('/api', (_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Unknown endpoint' } }));
   const baseOf = (req) => ctx.baseUrl(req);
   const visibleEvent = (req) => {

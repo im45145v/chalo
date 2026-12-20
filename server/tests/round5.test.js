@@ -72,7 +72,7 @@ test('R5.1b bring-one on women-only events: guest must satisfy the gender rule; 
   const a = mkUser(ctx, 'W', 'female'), man = mkUser(ctx, 'M', 'male'), woman = mkUser(ctx, 'F', 'female');
   sure(ctx, ev, a); ctx.run(`UPDATE events SET visibility='unlisted' WHERE id=?`, ev.id); const ta = tok(ctx, a);
   const inv = (await s.api('POST', `/events/${ev.id}/invite-friend`, {}, ta)).body;
-  assert.match(inv.url, /&t=/);
+  assert.doesNotMatch(inv.url, /[?&]t=/); assert.match(inv.url, /inv=/);
   assert.equal((await s.api('GET', `/events/${ev.slug}`)).status, 404); // unlisted, no token
   assert.equal((await s.api('GET', `/events/${ev.slug}?inv=${inv.token}`)).status, 200);
   const rm = await s.api('POST', `/events/${ev.id}/interest`, { state: 'maybe', invite_token: inv.token }, tok(ctx, man));
@@ -115,6 +115,8 @@ test('R5.2b requests: fulfil makes a draft, +1 users are notified only after pub
   const id = (await s.api('POST', '/requests', RB, ta)).body.request.id; await s.api('POST', `/requests/${id}/plusone`, {}, tb);
   assert.equal((await s.api('POST', `/host/requests/${id}/fulfil`, { starts_at: new Date(ctx.nowMs() + 200 * H).toISOString() }, ta)).status, 403); // not a host
   const hr = (await s.api('GET', '/host/requests', null, th)).body; assert.equal(hr.requests[0].demand.plus_count, 2);
+  assert.equal((await s.api('POST', `/host/requests/${id}/fulfil`, { starts_at: new Date(ctx.nowMs() + 200 * H).toISOString() }, th)).body.error.code, 'HOST_NOT_VERIFIED'); // T0 hosts cannot take requests
+  ctx.run(`UPDATE hosts SET tier='T1' WHERE id=?`, host.id);
   assert.equal((await s.api('POST', `/host/requests/${id}/fulfil`, {}, th)).status, 400); // needs a start
   const f = await s.api('POST', `/host/requests/${id}/fulfil`, { starts_at: new Date(ctx.nowMs() + 200 * H).toISOString() }, th);
   assert.equal(f.status, 201); assert.equal(f.body.event.status, 'draft'); assert.equal(f.body.event.title, 'Pottery after work'); assert.equal(f.body.request.status, 'fulfilled');
@@ -134,7 +136,7 @@ test('R5.2c requests: 30-day expiry on the sim clock, reports auto-hide, admin h
   const ctx = fresh(); const s = await server(ctx);
   const a = mkUser(ctx), adm = mkUser(ctx, 'Adm', 'other', { admin: true }), ta = tok(ctx, a), tadm = tok(ctx, adm);
   const r1 = (await s.api('POST', '/requests', RB, ta)).body.request.id;
-  const rs = [mkUser(ctx), mkUser(ctx), mkUser(ctx)];
+  const rs = [mkUser(ctx, 'R', 'female', { ageDays: 3 }), mkUser(ctx, 'R', 'female', { ageDays: 3 }), mkUser(ctx, 'R', 'female', { ageDays: 3 })];
   assert.equal((await s.api('POST', `/requests/${r1}/report`, { reason: 'spam' }, ta)).status, 400); // own
   for (const u of rs) await s.api('POST', `/requests/${r1}/report`, { reason: 'spam' }, tok(ctx, u));
   assert.equal((await s.api('GET', '/requests?city=blr')).body.count, 0); // auto-hidden at 3 reports
@@ -349,26 +351,33 @@ test('R5.5 followers summary (counts + regular first names), same-again broadcas
 });
 
 // ------------------------------------------------------------------ 6. familiar faces
-test('R5.6 familiar faces: counts from attended history, pref hides, women-only opt-in, blocks excluded, no names', async () => {
+test('R5.6 familiar faces: Sure/attended only, >=3, bucketed, hide_familiar and blocks excluded, Maybes never move it, no names', async () => {
   const ctx = fresh(); const s = await server(ctx); const { host } = mkHost(ctx);
-  const [me, f1, f2, newbie, blocked] = nu(ctx, 5);
-  completedEvent(ctx, host, [me, f1, f2, blocked]); completedEvent(ctx, host, [f1, blocked]);
+  const [me, f1, f2, f3, newbie, blocked, mb] = nu(ctx, 7);
+  completedEvent(ctx, host, [me, f1, f2, f3, blocked, mb]); completedEvent(ctx, host, [f1, blocked]);
   const ev = mkEvent(ctx, host); for (const u of [f1, f2, newbie, blocked]) sure(ctx, ev, u);
   const tm = tok(ctx, me);
   let d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body;
-  assert.equal(d.familiar_count, 3); assert.equal(d.first_timers_count, 1); assert.equal(d.familiar_hidden, false);
-  assert.ok(!JSON.stringify({ a: d.familiar_count }).includes(f1.id));
-  ctx.run('INSERT INTO blocks VALUES (?,?,?)', me.id, blocked.id, ctx.nowISO());
-  d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body; assert.equal(d.familiar_count, 2);
+  assert.equal(d.familiar_count, null, 'no exact count is ever served'); assert.equal(d.familiar_bucket, 'a few'); assert.equal(d.first_timers_count, null); assert.equal(d.familiar_hidden, false);
+  assert.ok(!JSON.stringify(d).includes(f1.id));
+  // a Maybe-join of a familiar person never changes the output; a Sure-join does (f3 -> 3 familiar + blocked)
+  sure(ctx, ev, mb); ctx.run(`UPDATE registrations SET state='maybe' WHERE event_id=? AND user_id=?`, ev.id, mb.id);
+  d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body; assert.equal(d.familiar_bucket, 'a few');
+  ctx.run('INSERT INTO blocks VALUES (?,?,?)', me.id, blocked.id, ctx.nowISO());           // f1, f2 left: below the minimum of 3
+  d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body; assert.equal(d.familiar_bucket, null);
+  sure(ctx, ev, f3); d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body; assert.equal(d.familiar_bucket, 'a few');
+  // others who set hide_familiar are excluded from MY count
+  await s.api('PATCH', '/me', { prefs: { hide_familiar: true } }, tok(ctx, f3));
+  d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body; assert.equal(d.familiar_bucket, null);
   await s.api('PATCH', '/me', { prefs: { hide_familiar: true } }, tm);
-  d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body; assert.equal(d.familiar_count, null); assert.equal(d.familiar_hidden, true); assert.equal(d.first_timers_count, 1);
-  assert.equal((await s.api('GET', `/events/${ev.id}`)).body.familiar_count, undefined); // anonymous: not computed
+  d = (await s.api('GET', `/events/${ev.id}`, null, tm)).body; assert.equal(d.familiar_bucket, null); assert.equal(d.familiar_hidden, true);
+  assert.equal((await s.api('GET', `/events/${ev.id}`)).body.familiar_bucket, undefined); // anonymous: not computed
   // women-only: opt in
-  const wev = mkEvent(ctx, host, { gender_rule: 'women_only' }); sure(ctx, wev, f1);
+  const wev = mkEvent(ctx, host, { gender_rule: 'women_only' }); for (const u of [f1, f2, newbie]) sure(ctx, wev, u);
   await s.api('PATCH', '/me', { prefs: { hide_familiar: false } }, tm);
-  assert.equal((await s.api('GET', `/events/${wev.id}`, null, tm)).body.familiar_count, null);
+  assert.equal((await s.api('GET', `/events/${wev.id}`, null, tm)).body.familiar_hidden, true);
   await s.api('PATCH', '/me', { prefs: { show_familiar_women_only: true } }, tm);
-  assert.equal((await s.api('GET', `/events/${wev.id}`, null, tm)).body.familiar_count, 1);
+  assert.equal((await s.api('GET', `/events/${wev.id}`, null, tm)).body.familiar_hidden, false);
   s.close();
 });
 

@@ -1,4 +1,5 @@
 // Round 4: security review fixes (H1-H3, M1-M8, L1-L9, M6b) + frontend requests.
+import { makePng } from './img.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -324,12 +325,12 @@ test('L8 URLs are stripped from titles and from notification text/variables', as
 // ---------------- L4
 test('L4 per-host upload quota (20 files / 40 MB) and orphan cleanup', async () => {
   const ctx = fresh(); ctx.uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chalo-up-')); const { user: hu } = mkHost(ctx); const s = await server(ctx); const ht = tok(ctx, hu);
-  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]), Buffer.alloc(100)]);
+  const png = makePng({ pad: 100 });
   const up = (b = png) => fetch(s.base + '/host/uploads', { method: 'POST', headers: { 'content-type': 'image/png', authorization: 'Bearer ' + ht }, body: b });
   for (let i = 0; i < 20; i++) assert.equal((await up()).status, 201);
   const over = await up(); assert.equal(over.status, 429); assert.equal((await over.json()).error.code, 'UPLOAD_LIMIT');
   ctx.run('DELETE FROM media'); for (const f of fs.readdirSync(ctx.uploadDir)) fs.unlinkSync(path.join(ctx.uploadDir, f));
-  const big = Buffer.concat([png, Buffer.alloc(2.9 * 1024 * 1024)]); let last = 201;
+  const big = makePng({ pad: 2.9 * 1024 * 1024 }); let last = 201;
   for (let i = 0; i < 15 && last === 201; i++) last = (await up(big)).status; assert.equal(last, 429, 'byte quota');
   // orphans
   ctx.run('DELETE FROM media'); for (const f of fs.readdirSync(ctx.uploadDir)) fs.unlinkSync(path.join(ctx.uploadDir, f));

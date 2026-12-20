@@ -69,7 +69,7 @@ export function SeriesConfirm({ e, onDone }) {
   const { t, showToast } = useApp();
   if (e.series_state !== 'awaiting_confirm') return null;
   const go = async (a) => { try { await post(`/host/events/${e.id}/series-${a}`); showToast(a === 'confirm' ? t('series_confirmed') : t('series_skipped')); onDone(); } catch (x) { showToast(x.message, true); } };
-  return <div className="banner warn row between wrap" role="status"><span><b>{t('series_awaiting')}</b>{e.series_index != null ? ` · ${t('series_n', { n: e.series_index + 1 })}` : ''}</span><span className="row"><button className="btn sm primary" onClick={() => go('confirm')}>{t('series_go')}</button><button className="btn sm" onClick={() => go('skip')}>{t('series_skip')}</button></span></div>;
+  return <div className="banner warn row between wrap" role="status"><span><b>{t('series_awaiting')}</b>{e.series?.index != null ? ` · ${t('series_n', { n: e.series.index })}${e.series.count ? '/' + e.series.count : ''}` : ''}</span><span className="row"><button className="btn sm primary" onClick={() => go('confirm')}>{t('series_go')}</button><button className="btn sm" onClick={() => go('skip')}>{t('series_skip')}</button></span></div>;
 }
 export function RunAgainSheet({ e, onClose, onDone }) {
   const { t, showToast } = useApp(); const nx = new Date(Date.now() + 14 * 864e5); nx.setHours(new Date(e.starts_at).getHours(), 0, 0, 0);

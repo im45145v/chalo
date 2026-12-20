@@ -28,3 +28,13 @@
 - GET /events/:id/translate response shape not documented; client reads description/title (or translated.*).
 - Report target types 'room' (crew chat) and 'album_photo' are assumed by the client; please confirm accepted.
 - Crew chat room: client detects `room.kind==='crew'`.
+
+## QA round 5 (frontend QA)
+1. Report target types: POST /reports only accepts message|user|event. The client used 'room' (crew chat) and 'album_photo'. Album photos now use POST /album/photos/:id/report (exists). Crew chat has no room-level report: client hides it and relies on per-message/per-member report. Repro: POST /reports {target_type:'room',target_id:<crew room id>,reason:'x'} -> 400 "target_type message|user|event". Suggest adding 'room' (or 'crew').
+2. Smart paste title: POST /host/events/import-text with a single-paragraph WhatsApp text returns draft.title = first ~120 chars of the whole text (includes price, phone placeholder). Title field is 90 max. Client now keeps the first sentence (<=70 chars). Better: server should extract a short title.
+3. Series events: GET /host/events and GET /events cards expose `series:{id,index,count}` (1-based index) but not series_id/series_index. Client now reads series.id/series.index (the older fields never existed, so "Hold my spot" never appeared).
+4. GET /me/holds returns {holds:[{series,holding,remaining,held_sessions[]}]}; client matches on holds[].series.id.
+5. Translate: GET /events/:id/translate returns {fields:{title,description,...}, itinerary[], safety_lines[], demo_translation}. Mock provider echoes English, so the UI shows the original text (labelled as demo). Client does not render safety_lines (it keeps the app's own templated refund/safety copy).
+6. Priority window: event detail exposes priority_until, but there is no flag telling the viewer whether they are in the priority crowd, so an eligible attendee also sees "priority window for last time's crowd" banner. Suggest `in_priority:true|false`.
+7. Admin UI has no surface for /admin/crews, /admin/album-reports, /admin/requests (endpoints exist); not built.
+8. Dev servers: nothing server-side; note the demo seed uses random slug suffixes per boot.

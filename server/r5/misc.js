@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { err, jparse, istWhen, firstName } from '../util.js';
 import * as L from '../lifecycle.js';
 import * as E from '../events.js';
+import * as C from '../chat.js';
 import { safetyLines, LOCALES } from '../../shared/i18n.js';
 
 // ---------- 13. Catch me up: deterministic bullets from that room's own data
@@ -26,8 +27,8 @@ export function catchUp(ctx, room, user, afterSeq = 0) {
   if (pinned) bullets.push({ kind: 'pinned', text: `Pinned: ${pinned.body}`, at: pinned.created_at });
   const anns = ctx.all(`SELECT * FROM messages WHERE room_id=? AND type='announcement' ORDER BY seq DESC LIMIT 3`, room.id);
   for (const a of anns) if (!pinned || a.id !== pinned.id) bullets.push({ kind: 'announcement', text: `Host said: ${a.body}`, at: a.created_at });
-  const blockedIds = ctx.all('SELECT blocked_id FROM blocks WHERE blocker_id=?', user.id).map((b) => b.blocked_id);
-  const unread = ctx.all(`SELECT user_id FROM messages WHERE room_id=? AND seq>? AND type IN ('text','announcement','poll')`, room.id, afterSeq).filter((m) => !blockedIds.includes(m.user_id)).length;
+  const hid = C.hiddenFor(ctx, room, user.id);
+  const unread = ctx.all(`SELECT user_id, created_at FROM messages WHERE room_id=? AND seq>? AND type IN ('text','announcement','poll')`, room.id, afterSeq).filter((m) => !hid(m)).length;
   return { bullets, new_messages: unread, generated: 'rule-based', note: 'Built only from this chat and plan. No AI is used.' };
 }
 
@@ -70,7 +71,9 @@ export function inviteCard(ctx, ev, viewer, base) {
   const sure = ctx.get(`SELECT COALESCE(SUM(seats),0) n FROM registrations WHERE event_id=? AND state IN ('sure','attended')`, ev.id).n;
   const needed = Math.max(0, ev.min_seats - sure);
   const ref = viewer ? crypto.createHash('sha256').update(viewer.id + '|' + ev.id).digest('hex').slice(0, 8) : 'card';
-  const url = `${base}/e/${ev.slug}?ref=${ref}` + (ev.visibility === 'unlisted' ? `&t=${ev.share_token}` : '');
+  // the share token is only ever handed to staff; everyone else shares an unlisted plan through a bring-one invite link
+  const staff = !!viewer && (!!viewer.is_admin || L.isStaff(ctx, ev, viewer.id));
+  const url = `${base}/e/${ev.slug}?ref=${ref}` + (ev.visibility === 'unlisted' && staff ? `&t=${ev.share_token}` : '');
   const price = ev.price_paise ? `₹${Math.round(ev.price_paise / 100).toLocaleString('en-IN')}` : 'Free';
   return { title: e.title, starts_at: ev.starts_at, when_text: istWhen(ev.starts_at), area: ev.area, sure, min: ev.min_seats, max: ev.max_seats, needed,
     needed_text: needed > 0 ? `${needed} more needed` : 'Plan is confirmed', price_text: price, host_name: host?.display_name || null, cover: e.cover, category: ev.category, url, ref,

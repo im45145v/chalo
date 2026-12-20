@@ -46,17 +46,27 @@ export function cardExtras(ctx, ev, e) {
   };
 }
 
-/** familiar_count / first_timers_count for a logged-in, non-staff viewer. No names, no ids. */
+export const FAMILIAR_MIN = 3;
+/** Coarse bucket so the number never reveals who is in the room. Null below the minimum. */
+export const familiarBucket = (n) => (n >= 6 ? 'several' : n >= FAMILIAR_MIN ? 'a few' : null);
+/**
+ * familiar_bucket / first_timers_count for a logged-in, non-staff viewer. No names, no ids.
+ * Counts only Sure/Attended co-attendees (never Maybes), skips blocked pairs and people who set hide_familiar,
+ * and derives familiarity from attended history only. Shown only when >= 3, bucketed ('a few' | 'several').
+ */
 export function familiarStats(ctx, ev, viewer) {
   const prefs = jparse(viewer.prefs, {});
-  const rosterIds = ctx.all(`SELECT user_id FROM registrations WHERE event_id=? AND state IN ('sure','attended','maybe') AND user_id<>?`, ev.id, viewer.id).map((x) => x.user_id)
-    .filter((id) => !ctx.get('SELECT 1 x FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', viewer.id, id, id, viewer.id));
-  const firstTimers = rosterIds.filter((id) => !ctx.get(`SELECT 1 x FROM registrations WHERE user_id=? AND state='attended'`, id)).length;
+  const roster = ctx.all(`SELECT r.user_id, u.prefs FROM registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? AND r.state IN ('sure','attended') AND r.user_id<>?`, ev.id, viewer.id)
+    .filter((x) => !ctx.get('SELECT 1 x FROM blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', viewer.id, x.user_id, x.user_id, viewer.id))
+    .filter((x) => !jparse(x.prefs, {}).hide_familiar);
+  const ids = roster.map((x) => x.user_id);
+  const firstTimers = ids.filter((id) => !ctx.get(`SELECT 1 x FROM registrations WHERE user_id=? AND state='attended' AND event_id<>?`, id, ev.id)).length;
   const hiddenByPref = !!prefs.hide_familiar || (ev.gender_rule === 'women_only' && prefs.show_familiar_women_only !== true);
-  let familiar = null;
+  let bucket = null;
   if (!hiddenByPref) {
     const mine = new Set(ctx.all(`SELECT event_id FROM registrations WHERE user_id=? AND state='attended' AND event_id<>?`, viewer.id, ev.id).map((x) => x.event_id));
-    familiar = rosterIds.filter((id) => ctx.all(`SELECT event_id FROM registrations WHERE user_id=? AND state='attended'`, id).some((r) => mine.has(r.event_id))).length;
+    const n = ids.filter((id) => ctx.all(`SELECT event_id FROM registrations WHERE user_id=? AND state='attended' AND event_id<>?`, id, ev.id).some((r) => mine.has(r.event_id))).length;
+    bucket = familiarBucket(n);
   }
-  return { familiar_count: familiar, familiar_hidden: hiddenByPref, first_timers_count: firstTimers };
+  return { familiar_count: null, familiar_bucket: bucket, familiar_hidden: hiddenByPref, first_timers_count: firstTimers >= FAMILIAR_MIN ? firstTimers : null };
 }
