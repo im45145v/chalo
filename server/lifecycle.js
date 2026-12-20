@@ -686,6 +686,7 @@ function handleDeadline(ctx, ev) {
   return 'cancelled';
 }
 
+export const sweepHooks = [];
 export function sweep(ctx) {
   const out = { deadlines: [], started: [], completed: [], claims_expired: 0, archived: 0, auto_cancelled: [] };
   const now = () => ctx.nowISO();
@@ -708,6 +709,7 @@ export function sweep(ctx) {
   out.nudges = sendNudges(ctx);
   for (const r of ctx.all(`SELECT * FROM chat_rooms WHERE archived=0 AND archive_at IS NOT NULL AND archive_at<=?`, now()))
     tx(ctx, () => { ctx.run('UPDATE chat_rooms SET archived=1 WHERE id=?', r.id); sysMsg(ctx, r.id, 'This chat is now archived (read-only).'); out.archived++; });
+  for (const fn of sweepHooks) tx(ctx, () => fn(ctx, out));
   return out;
 }
 

@@ -21,6 +21,10 @@ const HostPayouts = lz(() => import('./screens/Host.jsx').then((m) => ({ default
 const Wizard = lz(() => import('./screens/Wizard.jsx'));
 const Admin = lz(() => import('./screens/Admin.jsx'));
 const Share = lz(() => import('./screens/Share.jsx'));
+const Requests = lz(() => import('./r5/Boards.jsx').then((m) => ({ default: m.Requests })));
+const Communities = lz(() => import('./r5/Boards.jsx').then((m) => ({ default: m.Communities })));
+const CommunityPage = lz(() => import('./r5/Boards.jsx').then((m) => ({ default: m.CommunityPage })));
+const HostDemand = lz(() => import('./r5/HostTools.jsx').then((m) => ({ default: m.HostDemand })));
 const Dev = lz(() => import('./screens/Dev.jsx'));
 const SOSSheet = lz(() => import('./screens/Safety.jsx').then((m) => ({ default: m.SOSSheet })));
 
@@ -142,6 +146,10 @@ export default function App() {
           <Route path="/host/payouts/:id" element={<HostPayouts />} />
           <Route path="/h/:handle" element={<HostPage />} />
           <Route path="/s/:token" element={<Share />} />
+          <Route path="/requests" element={<Requests />} />
+          <Route path="/communities" element={<Communities />} />
+          <Route path="/c/:slug" element={<CommunityPage />} />
+          <Route path="/host/demand" element={<HostDemand />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

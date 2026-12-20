@@ -282,3 +282,11 @@ All additive unless marked CHANGED. Errors still `{error:{code,message}}`. New c
 - 20 cards add `women_hosted:true|false` + `women_hosted_basis:'self_declared'`; filter `?women_hosted=1`. Needs host tier T2 + host self-declared female.
 
 (Skipped / caveats are listed at the end of this section by the backend engineer.)
+
+## Round 5: caveats and skipped
+- Early access: events inside `early_access_until` return 404 to non-followers (list and detail); detail exposes `early_access_until` (null once past). Publish response now returns the refreshed event.
+- Series re-confirm nudge (`series_reconfirm`) is sent 24h before the decision deadline (about 72h before start), not at 48h, because the sweeper cancels under-min events at the deadline.
+- Crew chat rooms appear in `GET /rooms` with `event_id:null`, `kind:'crew'`, `crew_id`. Crew leave below 3 members dissolves the crew and archives the room.
+- 403 `PRIORITY_WINDOW` on `/interest` for run-again events during the 24h window (except last attendees).
+- `GET /events` seed count is now 48 (demo-labelled). Cards add `season`, `event_season`, `women_hosted`, `micro_plan`, `communities`, `collection`, `series`.
+- Skipped / mocked: no PNG rasteriser for invite cards (payload only); translation is a mock provider (echo, labelled `demo_translation`); LLM import provider is an env-gated stub (off); calendar lunar-festival dates are approximate; festival seed events are demo-only; album files are served from unguessable public `/uploads` URLs; no admin UI beyond endpoints; `nl` search is rule-based and ignores unknown words (reported in `nl.unmatched`).

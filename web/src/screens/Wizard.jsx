@@ -6,6 +6,7 @@ import { I } from '../icons.jsx';
 import { Cover, Money, photoUrl } from '../components.jsx';
 import EventDetail from './EventDetail.jsx';
 import PhotoUploader, { initPhotos } from './PhotoUploader.jsx';
+import { SmartPaste, LintNudges, SeriesOptions } from '../r5/HostTools.jsx';
 import { CATS, VIBES, CITIES, localInputToIso, isoToLocalInput, rupees, setTitle, fmtWhen, fmtDL, plural, tiersSummary, tiersProblem, haversine, lsGet, lsSet } from '../util.js';
 
 const hexPair = (g) => { const m = String(g).match(/#[0-9a-fA-F]{6}(?![0-9a-fA-F])/g) || []; return m.length >= 2 ? [m[0], m[1]] : ['#FF5A1F', '#FFC21A']; };
@@ -15,10 +16,10 @@ const addH = (iso, h) => new Date(new Date(iso).getTime() + h * 3600e3).toISOStr
 const DRAFT = 'chalo_wiz_draft';
 const BOX = { blr: { min_lat: 12.7, max_lat: 13.25, min_lng: 77.35, max_lng: 77.85 }, hyd: { min_lat: 17.2, max_lat: 17.65, min_lng: 78.2, max_lng: 78.75 } };
 
-function Fld({ l, children, hint, err }) {
+function Fld({ l, children, hint, err, hl }) {
   const id = useId();
   const kid = children && children.type && (children.type === 'input' || children.type === 'select' || children.type === 'textarea') ? { ...children, props: { ...children.props, id, 'aria-describedby': hint || err ? id + 'h' : undefined, 'aria-invalid': err ? true : undefined } } : children;
-  return <div className="field"><label className="f" htmlFor={id}>{l}</label>{kid}{err ? <div id={id + 'h'} className="err-inline" role="alert">{err}</div> : hint && <div id={id + 'h'} className="hint">{hint}</div>}</div>;
+  return <div className={'field' + (hl ? ' hl' : '')}><label className="f" htmlFor={id}>{l}{hl && <span className="hl-tag"> · pasted</span>}</label>{kid}{err ? <div id={id + 'h'} className="err-inline" role="alert">{err}</div> : hint && <div id={id + 'h'} className="hint">{hint}</div>}</div>;
 }
 
 const MISS = { meeting_point: 'Exact meeting point', venue_name: 'Venue name', description: 'Description', title: 'Title', starts_at: 'Start time', photos: 'At least one photo', lat: 'Location', coordinates: 'Location', decision_deadline: 'Decision deadline' };
@@ -53,6 +54,7 @@ export default function Wizard() {
   const nav = useNavigate(); const { id } = useParams();
   const { requireLogin, showToast, loc, t } = useApp();
   const cityId = loc.city; const city = CITIES[cityId];
+  const [hl, setHl] = useState(() => new Set()); const [series, setSeries] = useState({ freq: 'none', count: 4, auto: false });
   const [s, setS] = useState(0); const [busy, setBusy] = useState(false);
   const [f, setF] = useState(() => blank(cityId));
   const [photos, setPhotos] = useState([]); const [cover, setCover] = useState(0);
@@ -136,6 +138,20 @@ export default function Wizard() {
     setGeoBusy(true);
     navigator.geolocation.getCurrentPosition((p) => { setGeoBusy(false); setF((o) => ({ ...o, lat: p.coords.latitude.toFixed(5), lng: p.coords.longitude.toFixed(5) })); }, () => { setGeoBusy(false); showToast(t('loc_denied'), true); }, { timeout: 10000, maximumAge: 60000, enableHighAccuracy: true });
   };
+  const applyPaste = (r) => {
+    const d = r.draft || {}; const h = new Set(); const o = {}; const set = (k, v) => { if (v !== undefined && v !== null && v !== '') { o[k] = v; h.add(k); } };
+    set('title', d.title); set('description', d.description); if (CATS[d.category]) set('category', d.category);
+    if (d.area && city.areas.some((a) => a[0] === d.area)) set('area', d.area);
+    set('venue_name', d.venue_name); set('meeting_point', d.meeting_point);
+    if (d.starts_at) set('starts', isoToLocalInput(d.starts_at)); if (d.ends_at) set('ends', isoToLocalInput(d.ends_at));
+    if (d.price_paise != null) set('price', d.price_paise / 100); if (d.min_seats) set('min_seats', d.min_seats); if (d.max_seats) set('max_seats', d.max_seats);
+    setF((x) => ({ ...x, ...o })); setHl(h);
+  };
+  const createSeries = async () => {
+    if (!(await requireLogin())) return; setBusy(true);
+    try { const body = payload(); const d = await post('/host/series', { ...body, freq: series.freq, count: series.count, auto_confirm: series.auto }); localStorage.removeItem(DRAFT); showToast(t('series_created', { n: (d.events || []).length || series.count })); nav('/host'); }
+    catch (x) { showToast(x.message, true); } setBusy(false);
+  };
   const toggleVibe = (v) => u('vibe_tags', f.vibe_tags.includes(v) ? f.vibe_tags.filter((x) => x !== v) : [...f.vibe_tags, v]);
   const preview = { title: f.title, cover: { emoji: f.emoji, gradient: hexPair(f.gradient), category: f.category }, cover_photo: donePhotos[cover]?.url };
   const refundSum = tiersSummary(f.tiers.map((x) => ({ hours_before: +x.hours_before || 0, refund_pct: +x.refund_pct || 0 })));
@@ -163,9 +179,10 @@ export default function Wizard() {
         {noHost && <div className="banner warn" role="alert" style={{ marginBottom: 12 }}>{t('need_host_profile')} <Link className="lnk" to="/host">{t('host_dash')}</Link></div>}
         {restored && s === 0 && !id && <div className="banner info small dismissable" style={{ marginBottom: 12 }}>{t('draft_restored')} <button className="lnk" style={{ border: 0, background: 'none', font: 'inherit', fontWeight: 600 }} onClick={() => { localStorage.removeItem(DRAFT); setF(blank(cityId)); setPhotos([]); setCover(0); setRestored(false); }}>{t('start_over')}</button></div>}
         {s === 0 && <>
-          <Fld l={t('f_title')}><input value={f.title} onChange={(e) => u('title', e.target.value)} placeholder="Nandi Hills sunrise trek" maxLength={90} /></Fld>
+          {!id && <SmartPaste onApply={applyPaste} />}
+          <Fld hl={hl.has('title')} l={t('f_title')}><input value={f.title} onChange={(e) => u('title', e.target.value)} placeholder="Nandi Hills sunrise trek" maxLength={90} /></Fld>
           <div className="field"><span className="f" id="catl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_category')}</span><div className="chips wrapx" role="group" aria-labelledby="catl">{Object.entries(CATS).map(([k, c]) => <button key={k} type="button" className={'chip' + (f.category === k ? ' on' : '')} aria-pressed={f.category === k} onClick={() => { u('category', k); u('emoji', c.e); }}><span aria-hidden="true">{c.e}</span> {c.label}</button>)}</div></div>
-          <Fld l={t('f_desc')} hint={t('f_desc_hint')}><textarea value={f.description} onChange={(e) => u('description', e.target.value)} style={{ minHeight: 130 }} /></Fld>
+          <Fld hl={hl.has('description')} l={t('f_desc')} hint={t('f_desc_hint')}><textarea value={f.description} onChange={(e) => u('description', e.target.value)} style={{ minHeight: 130 }} /></Fld>
           <div className="field"><span id="vibel" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_vibe')}</span><div className="chips wrapx" role="group" aria-labelledby="vibel">{VIBES.filter((v) => v !== 'women-only').map((v) => <button key={v} type="button" className={'chip' + (f.vibe_tags.includes(v) ? ' on' : '')} aria-pressed={f.vibe_tags.includes(v)} onClick={() => toggleVibe(v)}>{v}</button>)}</div></div>
         </>}
         {s === 1 && <>
@@ -180,7 +197,7 @@ export default function Wizard() {
         {s === 2 && <>
           <div className="field"><span id="locl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_location')}</span>
             <div className="seg" role="radiogroup" aria-labelledby="locl">{[['area', t('loc_area')], ['pin', t('loc_pin')]].map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f.loc_mode === k} className={f.loc_mode === k ? 'on' : ''} onClick={() => u('loc_mode', k)}>{l}</button>)}</div></div>
-          {f.loc_mode === 'area' ? <Fld l={t('f_area')}><select value={f.area} onChange={(e) => u('area', e.target.value)}>{city.areas.map((a) => <option key={a[0]}>{a[0]}</option>)}</select></Fld> : <div className="card pad stack-s" style={{ marginBottom: 12 }}>
+          {f.loc_mode === 'area' ? <Fld hl={hl.has('area')} l={t('f_area')}><select value={f.area} onChange={(e) => u('area', e.target.value)}>{city.areas.map((a) => <option key={a[0]}>{a[0]}</option>)}</select></Fld> : <div className="card pad stack-s" style={{ marginBottom: 12 }}>
             <p className="small muted" style={{ margin: 0 }}>{t('pin_help', { city: city.name })}</p>
             <button type="button" className="btn teal block" onClick={useGeo} disabled={geoBusy}><I.nav size={18} />{geoBusy ? t('finding_you') : t('use_my_location')}</button>
             <div className="row"><Fld l={t('f_lat')} err={pinErr && f.lat && !isFinite(lat) ? t('pin_invalid') : ''}><input inputMode="decimal" value={f.lat} onChange={(e) => u('lat', e.target.value.replace(/[^\d.\-]/g, ''))} placeholder="12.97160" /></Fld><Fld l={t('f_lng')}><input inputMode="decimal" value={f.lng} onChange={(e) => u('lng', e.target.value.replace(/[^\d.\-]/g, ''))} placeholder="77.59460" /></Fld></div>
@@ -189,9 +206,9 @@ export default function Wizard() {
             {pinOk && <div className="tiny muted">{t('approx_pin_note')}</div>}
             {pinOk && <div className="banner ok small" role="status"><I.pin size={14} /> {t('pin_ok', { km: distC.toFixed(1), city: city.name })} <a className="lnk" href={`https://www.google.com/maps?q=${lat},${lng}`} target="_blank" rel="noreferrer">{t('check_maps')}</a></div>}
           </div>}
-          <Fld l={t('f_venue')}><input value={f.venue_name} onChange={(e) => u('venue_name', e.target.value)} /></Fld>
-          <Fld l={t('f_meeting')} hint={t('f_meeting_hint')}><input value={f.meeting_point} onChange={(e) => u('meeting_point', e.target.value)} /></Fld>
-          <Fld l={t('f_starts')} err={startsPast ? t('wz_h_past') : ''}><input type="datetime-local" value={f.starts} onChange={(e) => u('starts', e.target.value)} /></Fld>
+          <Fld hl={hl.has('venue_name')} l={t('f_venue')}><input value={f.venue_name} onChange={(e) => u('venue_name', e.target.value)} /></Fld>
+          <Fld hl={hl.has('meeting_point')} l={t('f_meeting')} hint={t('f_meeting_hint')}><input value={f.meeting_point} onChange={(e) => u('meeting_point', e.target.value)} /></Fld>
+          <Fld hl={hl.has('starts')} l={t('f_starts')} err={startsPast ? t('wz_h_past') : ''}><input type="datetime-local" value={f.starts} onChange={(e) => u('starts', e.target.value)} /></Fld>
           <Fld l={t('f_ends')}><input type="datetime-local" value={f.ends} onChange={(e) => u('ends', e.target.value)} /></Fld>
           <div className="field"><span className="f" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_itinerary')}</span>{f.itinerary.map((it, i) => <div className="row" key={i} style={{ marginBottom: 6 }}><input style={{ width: 90 }} placeholder="5:30" aria-label={`${t('time')} ${i + 1}`} value={it.time} onChange={(e) => u('itinerary', f.itinerary.map((x, j) => (j === i ? { ...x, time: e.target.value } : x)))} /><input placeholder={t('what_happens')} aria-label={`${t('step')} ${i + 1}`} value={it.text} onChange={(e) => u('itinerary', f.itinerary.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} /></div>)}<button type="button" className="btn sm" onClick={() => u('itinerary', [...f.itinerary, { time: '', text: '' }])}>{t('add_step')}</button></div>
           <Fld l={t('f_difficulty')}><select value={f.difficulty} onChange={(e) => u('difficulty', e.target.value)}><option value="easy">{t('easy')}</option><option value="moderate">{t('moderate')}</option><option value="hard">{t('hard')}</option></select></Fld>
@@ -199,7 +216,7 @@ export default function Wizard() {
           <Fld l={t('f_rain')}><input value={f.rain_plan} onChange={(e) => u('rain_plan', e.target.value)} /></Fld>
         </>}
         {s === 3 && <>
-          <Fld l={t('f_price')} hint={t('f_price_hint')}><input type="number" min="0" value={f.price} onChange={(e) => u('price', +e.target.value)} /></Fld>
+          <Fld hl={hl.has('price')} l={t('f_price')} hint={t('f_price_hint')}><input type="number" min="0" value={f.price} onChange={(e) => u('price', +e.target.value)} /></Fld>
           <Fld l={t('f_included')}><input value={f.inclusions} onChange={(e) => u('inclusions', e.target.value)} placeholder="Guide, breakfast" /></Fld>
           <Fld l={t('f_not_included')}><input value={f.exclusions} onChange={(e) => u('exclusions', e.target.value)} placeholder="Transport" /></Fld>
           <div className="field"><span id="depl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_deposit')}</span>
@@ -240,7 +257,10 @@ export default function Wizard() {
             <div><b>{t('rv_if_min')}:</b> {({ auto_cancel_refund: t('pol_cancel'), extend: t('pol_extend'), run_anyway: t('pol_run') })[f.min_policy]}</div>
             <div><b>{t('rv_rules')}:</b> {f.gender_rule === 'women_only' ? `${t('women_only')}${f.verified_only ? ' (' + t('verified_only_tag').toLowerCase() + ')' : ''}, ` : ''}{f.age_min}+{f.gender_cap ? `, ${t('max_men', { p: f.gender_cap })}` : ''}</div>
           </div>
-          <button className="btn primary block" disabled={busy} onClick={toPreview}>{busy ? t('saving') : t('see_as_attendee')}</button>
+          <LintNudges draft={{ title: f.title, description: f.description, price_paise: Math.round(f.price * 100), starts_at: startsIso, category: f.category, min_seats: +f.min_seats, max_seats: +f.max_seats }} />
+          {!id && !savedId && <SeriesOptions value={series} onChange={setSeries} />}
+          {series.freq !== 'none' && !id && !savedId && <button className="btn primary block" disabled={busy} onClick={createSeries}>{busy ? t('saving') : t('series_create', { n: series.count })}</button>}
+          {(series.freq === 'none' || id || savedId) && <button className="btn primary block" disabled={busy} onClick={toPreview}>{busy ? t('saving') : t('see_as_attendee')}</button>}
           <button className="btn block" disabled={busy} onClick={saveDraft}>{t('save_draft')}</button>
         </div>}
         {s < 5 && <button className="btn primary block" style={{ marginTop: 14 }} disabled={!valid} onClick={() => setS(s + 1)}>{t('next')}</button>}

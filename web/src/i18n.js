@@ -1,3 +1,4 @@
+import { EN_R5, HI_R5 } from './i18n.r5.js';
 // Central UI dictionary. Rules: English mode is plain English. Hinglish ('hi') only changes feelings and
 // greetings; facts (time, place, money, refund terms) stay English everywhere. Missing keys fall back to English.
 export const EN = {
@@ -125,6 +126,7 @@ const HI = {
 };
 HI.all_made_up = 'All data on this prototype is made up.';
 
+Object.assign(EN, EN_R5); Object.assign(HI, HI_R5);
 const DICT = { en: EN, hi: HI, te: {}, kn: {} };
 /** Telugu / Kannada are loaded on demand (keeps the first-load bundle small). Resolves once the dictionary is registered. */
 export const NEEDS_NATIVE_REVIEW = { te: true, kn: true };

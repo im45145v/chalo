@@ -54,7 +54,9 @@ export function sweepSeries(ctx) {
   const now = ctx.nowMs();
   for (const r of ctx.all(`SELECT r.*, e.title, e.starts_at, e.decision_deadline FROM registrations r JOIN events e ON e.id=r.event_id
       WHERE r.state='maybe' AND r.answers LIKE '%"series_hold":true%' AND e.status IN ('published','confirmed','full') AND e.starts_at>?`, ctx.nowISO())) {
-    if (now < Date.parse(r.starts_at) - 48 * HOUR) continue;
+    // the re-confirm ask goes out 24h before the decision deadline (which is ~48h before start) so it is never too late to act
+    const due = Math.min(Date.parse(r.starts_at) - 48 * HOUR, r.decision_deadline ? Date.parse(r.decision_deadline) : Infinity) - 24 * HOUR;
+    if (now < due) continue;
     if (!ctx.run('INSERT OR IGNORE INTO event_nudges(event_id,kind,sent_at) VALUES (?,?,?)', r.event_id, 'series_reconfirm:' + r.user_id, ctx.nowISO()).changes) continue;
     L.notify(ctx, r.user_id, 'series_reconfirm', 'Still coming?', `You are holding a spot for ${r.title}. Please re-confirm (lock your seat) by ${r.decision_deadline ? new Date(r.decision_deadline).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) : 'the deadline'}.`, r.event_id, { event_id: r.event_id, confirm_by: r.decision_deadline });
     nudged++;

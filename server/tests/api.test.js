@@ -303,7 +303,7 @@ test('dev tools: add-confirms, run-deadline, clock, reset; disabled when DEV_TOO
   assert.ok((await s.api('GET', '/dev/clock')).body.now > before);
   assert.equal((await s.api('POST', '/dev/clock', { advance_hours: -1 })).status, 400);
   assert.equal((await s.api('POST', '/dev/reset')).status, 200);
-  assert.equal(ctx.get('SELECT COUNT(*) n FROM events').n, 31); assert.equal(ctx.get('SELECT offset_ms o FROM sim_clock').o, 0);
+  assert.equal(ctx.get('SELECT COUNT(*) n FROM events').n, 48); assert.equal(ctx.get('SELECT offset_ms o FROM sim_clock').o, 0);
   ctx.devTools = false; assert.equal((await s.api('POST', '/dev/clock', { advance_hours: 1 })).status, 404);
   s.close();
 });

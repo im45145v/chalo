@@ -94,3 +94,45 @@ export function coverage(locale) {
 export function availableLocales() {
   return LOCALES.map((l) => ({ ...l, coverage: coverage(l.code) }));
 }
+
+/** Approved, human-reviewed lines for money and safety. These are NEVER machine-translated: the translate endpoint returns them from here.
+ *  te / kn are flagged needs_native_review (see LOCALES); until reviewed, the English line is shown next to them. */
+export const SAFETY_LINES = {
+  en: {
+    refund_if_not_run: 'If the plan does not reach its minimum or the host cancels: full refund, automatically.',
+    deposit_back_on_checkin: 'Your deposit is refunded when you check in.',
+    deposit_forfeit_on_no_show: 'The deposit is forfeited if you do not show up.',
+    deposit_refund_even_no_show: 'The deposit is refunded even if you do not show up.',
+    exact_location_after_sure: 'The exact meeting point is shown once your seat is confirmed.',
+    women_only_notice: 'This plan is for women only.',
+    no_personal_contacts: 'Keep chat and payments inside Chalo. Never share phone numbers or UPI ids.',
+  },
+  'hi-Latn': {
+    refund_if_not_run: 'Agar plan minimum tak nahi pahunchta ya host cancel karta hai: poora refund, apne aap.',
+    deposit_back_on_checkin: 'Check-in karte hi aapka deposit wapas ho jaata hai.',
+    deposit_forfeit_on_no_show: 'Agar aap nahi aaye to deposit nahi milega.',
+    deposit_refund_even_no_show: 'Na aane par bhi deposit wapas milega.',
+    exact_location_after_sure: 'Seat confirm hone ke baad hi exact meeting point dikhega.',
+    women_only_notice: 'Yeh plan sirf mahilaon ke liye hai.',
+    no_personal_contacts: 'Chat aur payment Chalo ke andar hi rakhein. Phone number ya UPI id share na karein.',
+  },
+  te: {
+    refund_if_not_run: 'ప్లాన్ కనీస సంఖ్యకు చేరకపోయినా లేదా హోస్ట్ రద్దు చేసినా: పూర్తి రీఫండ్, ఆటోమేటిక్‌గా.',
+    deposit_back_on_checkin: 'మీరు చెక్-ఇన్ చేసినప్పుడు మీ డిపాజిట్ తిరిగి వస్తుంది.',
+    deposit_forfeit_on_no_show: 'మీరు రాకపోతే డిపాజిట్ తిరిగి రాదు.',
+    deposit_refund_even_no_show: 'మీరు రాకపోయినా డిపాజిట్ తిరిగి వస్తుంది.',
+    exact_location_after_sure: 'మీ సీటు ఖరారైన తర్వాత ఖచ్చితమైన కలిసే చోటు కనిపిస్తుంది.',
+    women_only_notice: 'ఈ ప్లాన్ మహిళలకు మాత్రమే.',
+    no_personal_contacts: 'చాట్, చెల్లింపులు Chalo లోపలే ఉంచండి. ఫోన్ నంబర్లు, UPI ఐడీలు పంచుకోవద్దు.',
+  },
+  kn: {
+    refund_if_not_run: 'ಯೋಜನೆ ಕನಿಷ್ಠ ಸಂಖ್ಯೆ ತಲುಪದಿದ್ದರೆ ಅಥವಾ ಹೋಸ್ಟ್ ರದ್ದುಗೊಳಿಸಿದರೆ: ಪೂರ್ಣ ಮರುಪಾವತಿ, ತಾನಾಗಿಯೇ.',
+    deposit_back_on_checkin: 'ನೀವು ಚೆಕ್-ಇನ್ ಮಾಡಿದಾಗ ನಿಮ್ಮ ಡೆಪಾಸಿಟ್ ಮರಳಿ ಬರುತ್ತದೆ.',
+    deposit_forfeit_on_no_show: 'ನೀವು ಬಾರದಿದ್ದರೆ ಡೆಪಾಸಿಟ್ ಮರಳಿ ಸಿಗುವುದಿಲ್ಲ.',
+    deposit_refund_even_no_show: 'ನೀವು ಬಾರದಿದ್ದರೂ ಡೆಪಾಸಿಟ್ ಮರುಪಾವತಿಯಾಗುತ್ತದೆ.',
+    exact_location_after_sure: 'ನಿಮ್ಮ ಸೀಟು ಖಚಿತವಾದ ಮೇಲೆ ನಿಖರವಾದ ಭೇಟಿ ಸ್ಥಳ ಕಾಣಿಸುತ್ತದೆ.',
+    women_only_notice: 'ಈ ಯೋಜನೆ ಮಹಿಳೆಯರಿಗೆ ಮಾತ್ರ.',
+    no_personal_contacts: 'ಚಾಟ್ ಮತ್ತು ಪಾವತಿಗಳನ್ನು Chalo ಒಳಗೇ ಇಡಿ. ಫೋನ್ ಸಂಖ್ಯೆ ಅಥವಾ UPI ಐಡಿ ಹಂಚಿಕೊಳ್ಳಬೇಡಿ.',
+  },
+};
+export const safetyLines = (locale) => ({ ...SAFETY_LINES.en, ...(SAFETY_LINES[normalizeLocale(locale)] || {}) });

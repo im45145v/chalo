@@ -4,6 +4,7 @@ import { coverVariant, safeGradient } from './assets/covers.js';
 import qrcode from 'qrcode-generator';
 import { Link } from 'react-router-dom';
 import { CatIcon, I } from './icons.jsx';
+import { SeasonOverlay } from './seasons.jsx';
 import { CATS, initial, avColor, fmtWhen, price, rupees, hasDeposit, depositPaise, moneySplit, eventPhotos, uniqueNames, fmtKm, statusLabel } from './util.js';
 
 export const photoUrl = (u) => (u && u.startsWith('/uploads/') ? '/api' + u : u);
@@ -31,6 +32,7 @@ export function Cover({ cover, cat, big, children, event, noPhoto }) {
         : dataSaver ? <span className="em" aria-hidden="true">{c.emoji || CATS[category]?.e}</span>
         : <div style={{ position: 'absolute', inset: 0 }} dangerouslySetInnerHTML={{ __html: svg }} />}
       <span className="catpill"><span style={{ color: col, display: 'inline-flex' }}><CatIcon cat={category} /></span>{CATS[category]?.label || category}</span>
+      {event?.season && event.season !== 'none' && !dataSaver && <SeasonOverlay season={event.season} />}
       {children}
     </div>
   );
@@ -65,7 +67,7 @@ export function Gallery({ event, children }) {
   );
 }
 
-export function Progress({ p, compact, hero }) {
+export function Progress({ p, compact, hero, stamp, noText }) {
   const { t } = useApp();
   if (!p) return null;
   const { sure = 0, maybe = 0, min = 0 } = p;
@@ -74,9 +76,9 @@ export function Progress({ p, compact, hero }) {
   return (
     <div className={hero ? 'meter hero-meter' : 'meter'}>
       <div className="prog" role="img" aria-label={t('progress_aria', { sure, min, maybe })}>
-        {Array.from({ length: Math.min(dots, 14) }).map((_, i) => <span key={i} className={'dot ' + (i < sure ? 'sure' : i < sure + maybe ? 'maybe' : '')} />)}
+        {Array.from({ length: Math.min(dots, 14) }).map((_, i) => <span key={i} className={'dot ' + (i < sure ? 'sure' : i < sure + maybe ? 'maybe' : '') + (stamp && i === sure - 1 ? ' stamp' : '')} />)}
       </div>
-      <div className="mtxt"><b>{t('progress_of', { sure, min })}</b>{maybe > 0 && <span className="muted"> · {t('n_maybe', { n: maybe })}</span>}{need === 0 && min > 0 && <span className="tag ok" style={{ marginLeft: 6 }}>{t('plan_on')}</span>}</div>
+      {!noText && <div className="mtxt"><b>{t('progress_of', { sure, min })}</b>{maybe > 0 && <span className="muted"> · {t('n_maybe', { n: maybe })}</span>}{need === 0 && min > 0 && <span className="tag ok" style={{ marginLeft: 6 }}>{t('plan_on')}</span>}</div>}
     </div>
   );
 }
@@ -112,6 +114,15 @@ export function Pills({ e, skipWomen }) {
   );
 }
 
+/** Host reliability: real data only. 'New host' below 5 events; never about attendees. */
+export function Reliability({ r, verified, block }) {
+  const { t } = useApp();
+  if (!r) return null;
+  if (r.is_new) return <span className="tag rel new">{t('rel_new')}</span>;
+  const parts = [verified && t('verified'), t('rel_events', { n: r.events_run ?? 0 }), r.held_pct != null && t('rel_held', { n: Math.round(r.held_pct <= 1 ? r.held_pct * 100 : r.held_pct) })].filter(Boolean);
+  return <span className={'tag rel' + (block ? ' block' : '')}><I.tick size={11} />{parts.join(' · ')}</span>;
+}
+
 export function EventCard({ e }) {
   const { t } = useApp();
   const women = e.gender_rule === 'women_only';
@@ -128,6 +139,12 @@ export function EventCard({ e }) {
           <span className="row" style={{ gap: 2 }}><I.pin size={14} />{e.area}{e.distance_km != null && <b> · {fmtKm(e.distance_km)}</b>}</span>
         </div>
         <Progress p={e.progress} compact hero />
+        {(e.host?.reliability || e.women_hosted || e.early_access_until || e.micro_plan) && <div className="row wrap" style={{ gap: 4, margin: '4px 0' }}>
+          <Reliability r={e.host?.reliability} verified={e.host?.verified} />
+          {e.women_hosted && <span className="tag women">{t('women_hosted')}</span>}
+          {e.early_access_until && <span className="tag haldi">{t('early_look')}</span>}
+          {e.micro_plan && <span className="tag">{t('after_work')}</span>}
+        </div>}
         {(e.join_mode === 'approval' || e.require_verified_gender || e.status_label === 'Happening now' || hasDeposit(e) || e.status === 'full' || e.status === 'cancelled') && <div style={{ marginTop: 6 }}><Pills e={e} skipWomen /></div>}
       </div>
     </Link>

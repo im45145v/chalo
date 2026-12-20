@@ -6,6 +6,7 @@ import * as L from './lifecycle.js';
 import * as CH from './chat.js';
 import { avatarFor } from './serializers.js';
 import { uuid, istMidnight, istDow, DAY, HOUR } from './util.js';
+import { seedRound5 } from './r5/seed_r5.js';
 
 const FEMALE = ['Ananya S', 'Priya R', 'Meera N', 'Kavya H', 'Divya M', 'Sneha P', 'Ishita B', 'Neha K', 'Aishwarya V', 'Pooja T', 'Shreya G', 'Lakshmi D', 'Tanvi J', 'Nandini A', 'Riya C', 'Swati L', 'Deepa W', 'Harini Q', 'Sana F', 'Fatima Z', 'Gayathri O', 'Mansi Y', 'Bhavna E', 'Rekha U', 'Tara I', 'Zoya X', 'Anjali B'];
 const MALE = ['Rohan M', 'Arjun K', 'Karthik S', 'Vikram R', 'Aditya N', 'Rahul P', 'Siddharth V', 'Nikhil G', 'Varun T', 'Manish D', 'Sandeep J', 'Abhishek A', 'Harsh C', 'Pranav L', 'Akash W', 'Imran Q', 'Faisal H', 'Naveen F', 'Suresh O', 'Gautam Z', 'Yash Y', 'Dev E', 'Kabir U', 'Tejas I', 'Mohit X', 'Ravi B', 'Sameer K', 'Ajay M'];
@@ -265,6 +266,7 @@ export function seedAll(ctx, { reset = false } = {}) {
   for (const u of blr.slice(6, 10)) ctx.run('INSERT OR IGNORE INTO host_follows(host_id,user_id,created_at) VALUES (?,?,?)', host['rohan-trails'].id, u.id, ctx.nowISO());
   ctx.run('INSERT INTO reports(id,reporter_id,target_type,target_id,reason,created_at) VALUES (?,?,?,?,?,?)', uuid(), blr[2].id, 'message', spam.id, 'Looks like a promo/spam message', ctx.nowISO());
   ctx.run('INSERT INTO reports(id,reporter_id,target_type,target_id,reason,created_at) VALUES (?,?,?,?,?,?)', uuid(), blr[3].id, 'event', e6.id, 'Venue address unclear', ctx.nowISO());
+  seedRound5(ctx, { NOW, at, nextDow, iso, host, hostUser, blr, hyd, mkEvent, join, pastEv, p1, e5 });
   // Make seeded transitions bring statuses in sync (e.g. confirmed events)
   L.sweep(ctx);
   return { seeded: true, events: ctx.get('SELECT COUNT(*) n FROM events').n, users: ctx.get('SELECT COUNT(*) n FROM users').n };

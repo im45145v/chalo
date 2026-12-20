@@ -1,6 +1,6 @@
 import logoUrl from '../assets/logo.svg';
 import logoDark from '../assets/logo-dark.svg';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../ctx.jsx';
 import { get, arr, swr } from '../api.js';
@@ -9,6 +9,11 @@ import { EventCard, Skeleton, Sheet, Empty, Rings, Cover, Progress } from '../co
 import { CATS, VIBES, CITIES, haversine, setTitle, fmtWhen, price } from '../util.js';
 
 const RADII = [2, 5, 10, 25, 50];
+const Shelves = lazy(() => import('../r5/Small.jsx'));
+const CommunityPicker = lazy(() => import('../r5/Boards.jsx').then((m) => ({ default: m.CommunityPicker })));
+const AskSheet = lazy(() => import('../r5/Boards.jsx').then((m) => ({ default: m.AskSheet })));
+const TOD = { work: { micro_plan: 1, after: '18:00', before: '21:00', weekday: 1 }, morning: { after: '05:00', before: '12:00' }, afternoon: { after: '12:00', before: '17:00' }, evening: { after: '17:00', before: '22:00' } };
+const NL_KEY = { max_price: 'rq_upto' };
 
 function NearSheet({ onClose }) {
   const { loc, setLoc, city, showToast, user, patchMe, t } = useApp();
@@ -77,6 +82,7 @@ function NoResults({ sug, women, clearAll, setVibe, setLoc, loc, setQ, setCat, s
           {sug?.alternative_vibe && <button className="btn" onClick={() => setVibe(sug.alternative_vibe)}>{t('try_vibe', { v: sug.alternative_vibe })}</button>}
           <button className="btn" onClick={clearAll}>{t('clear_filters')}</button>
           <Link className="btn" to="/host/new">{t('host_a_plan')}</Link>
+          <Link className="btn teal" to="/requests">{t('rq_nothing_ask')}</Link>
         </div>
       </Empty>
       {women?.count > 0 && <button className="banner women-ban" onClick={() => { setVibe('women-only'); if (women.nearest_km) setLoc({ radius: Math.min(50, Math.ceil(women.nearest_km)), near: true }); }}><b>{t('women_nearby', { n: women.count, km: women.nearest_km != null ? Math.ceil(women.nearest_km) : '?' })}</b><span className="small"> {t('tap_to_see')}</span></button>}
@@ -98,31 +104,35 @@ export default function Explore() {
   const [nearOpen, setNearOpen] = useState(false);
   const [citySheet, setCitySheet] = useState(false);
   const [short, setShort] = useState(false);
+  const [tod, setTod] = useState(''); const [wh, setWh] = useState(false); const [comm, setComm] = useState(null); const [shelf, setShelf] = useState('');
+  const [commOpen, setCommOpen] = useState(false); const [askOpen, setAskOpen] = useState(false); const [nlx, setNlx] = useState({ applied: [], unmatched: [] }); const [fz, setFz] = useState(null);
   const nav = useNavigate();
   const WHEN = [['', t('any_day')], ['today', t('today')], ['tomorrow', t('tomorrow')], ['weekend', t('weekend')], ['next', t('next_week')]];
   useEffect(() => setTitle(t('explore_title')), [t]);
   const load = useCallback(() => {
     setErr('');
-    const params = { when, category: cat, vibe, q, city: loc.city };
+    const params = { when, category: cat, vibe, city: loc.city, ...(TOD[tod] || {}), ...(wh ? { women_hosted: 1 } : {}), ...(comm ? { community: comm.slug } : {}), ...(shelf ? { collection: shelf } : {}) };
+    if (fz) { fz.applied.forEach((a) => { if (a.key !== 'vibe_hint') params[a.key] = a.value; }); if (fz.q) params.q = fz.q; } else if (q) params.nl = q;
     if (loc.lat) Object.assign(params, { lat: loc.lat, lng: loc.lng });
     if (loc.near && loc.lat) Object.assign(params, { radius_km: loc.radius || undefined, sort: 'distance' });
-    const plain = !when && !cat && !vibe && !q && !loc.lat;
+    const plain = !when && !cat && !vibe && !q && !loc.lat && !tod && !wh && !comm && !shelf;
     const key = 'ex_' + JSON.stringify(params);
     const apply = (d, cached) => {
       let l = arr(d, 'events');
       l = l.map((e) => (e.distance_km == null && loc.lat && e.lat != null ? { ...e, distance_km: haversine(loc, e) } : e));
       if (loc.near && loc.radius) l = l.filter((e) => e.distance_km == null || e.distance_km <= loc.radius);
       setItems(l); setStale(!!cached); setExtra({ suggestions: d.suggestions, women: d.women_only_nearby });
+      if (!cached) setNlx((o) => (JSON.stringify(o.applied) === JSON.stringify(d.applied_filters || []) ? o : { ...o, applied: d.applied_filters || [], unmatched: d.nl?.unmatched || [] }));
     };
     // first paint: use the request the HTML shell already started, then keep SWR cache fresh
     const pre = plain && window.__pre && window.__pre.city === loc.city ? window.__pre : null;
     if (pre) { window.__pre = null; try { const c = JSON.parse(localStorage.getItem('chalo_c_' + key) || 'null'); if (c) apply(c, true); } catch {} pre.p.then((d) => { if (!d) throw 0; try { localStorage.setItem('chalo_c_' + key, JSON.stringify(d)); } catch {} apply(d, false); }).catch(() => swr('/events', params, key, apply, { skipCache: true }).catch((e) => { setErr(e.message); setItems((o) => o || []); })); return; }
     swr('/events', params, key, apply).catch((e) => { setErr(e.status === 0 ? t('offline_msg') : e.message); setItems((o) => o || []); });
-  }, [when, cat, vibe, q, loc, t]);
+  }, [when, cat, vibe, q, loc, t, tod, wh, comm, shelf, fz]);
   useEffect(() => { const h = setTimeout(load, q ? 250 : 0); return () => clearTimeout(h); }, [load]);
   const nearOn = loc.near && loc.lat;
-  const activeN = [when, cat, vibe, q, nearOn].filter(Boolean).length;
-  const clearAll = () => { setCat(''); setVibe(''); setWhen(''); setQ(''); setLoc({ near: false }); };
+  const activeN = [when, cat, vibe, q, nearOn, tod, wh, comm, shelf].filter(Boolean).length;
+  const clearAll = () => { setCat(''); setVibe(''); setWhen(''); setQ(''); setLoc({ near: false }); setTod(''); setWh(false); setComm(null); setShelf(''); setNlx({ applied: [], unmatched: [] }); setFz(null); };
   return (
     <>
       <header className="topbar">
@@ -134,23 +144,30 @@ export default function Explore() {
       </header>
       <main className="page">
         <p className="small muted" style={{ margin: '2px 0 6px' }}>{t('safety')}</p>
-        <div className="fademask"><div className="chips" role="group" aria-label={t('when')}>{WHEN.map(([v, l]) => <button key={v} className={'chip' + (when === v ? ' on' : '')} aria-pressed={when === v} onClick={() => setWhen(v)}>{l}</button>)}</div></div>
+        <div className="fademask"><div className="chips" role="group" aria-label={t('when')}>{WHEN.map(([v, l]) => <button key={v} className={'chip' + (when === v ? ' on' : '')} aria-pressed={when === v} onClick={() => setWhen(v)}>{l}</button>)}{[['work', t('after_work')], ['morning', t('tod_morning')], ['afternoon', t('tod_afternoon')], ['evening', t('tod_evening')]].map(([k, l]) => <button key={k} className={'chip' + (tod === k ? ' on' : '')} aria-pressed={tod === k} onClick={() => setTod(tod === k ? '' : k)}>{l}</button>)}</div></div>
         <div className="fademask"><div className="chips" role="group" aria-label={t('filters')}>
           <button className={'chip' + (nearOn ? ' on' : '')} aria-pressed={!!nearOn} onClick={() => setNearOpen(true)}><I.nav size={16} />{nearOn ? t('within_km', { r: loc.radius }) : t('nearme')}</button>
           <button className={'chip women' + (vibe === 'women-only' ? ' on' : '')} aria-pressed={vibe === 'women-only'} onClick={() => setVibe(vibe === 'women-only' ? '' : 'women-only')}>{vibe === 'women-only' && <I.tick size={14} />}{t('women_only')}</button>
+          <button className={'chip' + (wh ? ' on' : '')} aria-pressed={wh} onClick={() => setWh(!wh)} title={t('women_hosted_note')}>{wh && <I.tick size={14} />}{t('women_hosted')}</button>
+          <button className={'chip' + (comm ? ' on' : '')} aria-pressed={!!comm} onClick={() => setCommOpen(true)}>{comm ? comm.name : t('comm_title')}</button>
           {Object.entries(CATS).map(([k, c]) => <button key={k} className={'chip' + (cat === k ? ' on' : '')} aria-pressed={cat === k} onClick={() => setCat(cat === k ? '' : k)}><span aria-hidden="true">{c.e}</span>{c.label}</button>)}
           {VIBES.filter((v) => v !== 'women-only').map((v) => <button key={v} className={'chip' + (vibe === v ? ' on' : '')} aria-pressed={vibe === v} onClick={() => setVibe(vibe === v ? '' : v)}>{v}</button>)}
         </div></div>
+        {wh && <div className="tiny muted" style={{ margin: '0 2px 6px' }}>{t('women_hosted_note')}</div>}
+        {!short && <Suspense fallback={null}><Shelves city={loc.city} current={shelf} onPick={setShelf} /></Suspense>}
         {activeN > 0 && <div className="row between small" style={{ margin: '0 2px 6px' }}><span><b>{activeN}</b> {t(activeN > 1 ? 'filters_on' : 'filter_on')}{items ? ` · ${t('n_plans', { n: items.length })}` : ''}</span><button className="lnk" style={{ border: 0, background: 'none', font: 'inherit', fontWeight: 600 }} onClick={clearAll}>{t('clear_all')}</button></div>}
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search_ph')} aria-label={t('search')} style={{ marginBottom: 12 }} />
+        <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setFz(null); }} placeholder={t('search_vibe_ph')} aria-label={t('search')} style={{ marginBottom: 8 }} />
+        {q && (fz ? fz.applied : nlx.applied).length > 0 && <div className="chips wrapx" role="group" aria-label={t('applied_filters')} style={{ marginBottom: 8 }}>{(fz ? fz.applied : nlx.applied).filter((a) => a.key !== 'city').map((a) => <button key={a.key + a.value} className="chip on" onClick={() => setFz({ applied: (fz ? fz.applied : nlx.applied).filter((x) => x !== a), q: (nlx.unmatched || []).join(' ') })} aria-label={t('remove_filter', { f: a.label })}>{a.label}<I.x size={14} /></button>)}</div>}
         {err && <div className="banner bad" role="alert" style={{ marginBottom: 10 }}>{err} <button className="chip" onClick={load}>{t('retry')}</button></div>}
         {stale && items && !err && <div className="tiny muted" style={{ marginBottom: 6 }} role="status">{t('updating')}</div>}
         {items === null ? <Skeleton cards n={3} /> : items.length === 0 ? (
           (cat || vibe || when || q || nearOn)
             ? <NoResults sug={extra.suggestions} women={extra.women} clearAll={clearAll} setVibe={setVibe} setLoc={setLoc} loc={loc} setQ={setQ} setCat={setCat} setWhen={setWhen} />
-            : <Empty text={t('empty')}><Link className="btn primary" to="/host/new">{t('host_a_plan')}</Link></Empty>
+            : <Empty text={t('empty')}><Link className="btn primary" to="/host/new">{t('host_a_plan')}</Link><button className="btn" onClick={() => setAskOpen(true)}>{t('rq_nothing_ask')}</button></Empty>
         ) : short ? <Shortlist events={items} /> : <div className="stack">{items.map((e) => <EventCard key={e.id} e={e} />)}</div>}
       </main>
+      {commOpen && <Suspense fallback={null}><CommunityPicker current={comm?.slug} onPick={(c) => setComm(c || null)} onClose={() => setCommOpen(false)} /></Suspense>}
+      {askOpen && <Suspense fallback={null}><AskSheet seed={{ title: q }} onClose={() => setAskOpen(false)} /></Suspense>}
       {nearOpen && <NearSheet onClose={() => setNearOpen(false)} />}
       {citySheet && <Sheet title={t('choose_city')} onClose={() => setCitySheet(false)}><div className="stack-s">{Object.values(CITIES).map((c) => <button key={c.id} className={'btn block' + (loc.city === c.id ? ' primary' : '')} aria-pressed={loc.city === c.id} onClick={() => { setLoc({ city: c.id, near: false, lat: null, lng: null, areaName: null }); setCitySheet(false); }}>{c.name}</button>)}</div></Sheet>}
     </>

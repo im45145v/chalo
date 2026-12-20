@@ -22,3 +22,9 @@
 4. POST /host/events with `cover_photo_index: 0` and no photos now returns 400 "cover_photo_index needs photos"; client now sends null when there are no photos.
 5. Telugu/Kannada: first ~246 strings are in web/src/i18n.te.js / i18n.kn.js (needs_native_review). PATCH /me language still only accepts en|hinglish.
 6. Registration after host-skipped check-in is just `refunded`; client infers the "host did not run check-in" message (completed + refunded + rule!=refund + not checked in). A `refund_reason` on regView would make this exact.
+
+## Round 5 frontend notes
+- NL search chip removal: no way to drop one nl-derived filter; client freezes applied_filters into explicit params. A `nl_drop=key` param would be cleaner.
+- GET /events/:id/translate response shape not documented; client reads description/title (or translated.*).
+- Report target types 'room' (crew chat) and 'album_photo' are assumed by the client; please confirm accepted.
+- Crew chat room: client detects `room.kind==='crew'`.

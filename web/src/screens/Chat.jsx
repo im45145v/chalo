@@ -5,6 +5,7 @@ import { get, post, arr } from '../api.js';
 import { I } from '../icons.jsx';
 import { Sheet, Toggle } from '../components.jsx';
 import { ReportSheet, PersonSheet } from './Safety.jsx';
+import { Catchup } from '../r5/Small.jsx';
 import { fmtTime, fmtWhen, setTitle, uniqueNames, initial, avColor, lsGet, lsSet } from '../util.js';
 
 function Poll({ m, onVote }) {
@@ -52,19 +53,22 @@ export default function Chat() {
   const members = (room?.members || []).filter((m) => !blocked.includes(m.id));
   const names = uniqueNames(members);
   const ev = room?.meeting_card;
+  const crew = room?.kind === 'crew' || (room && !room.event_id && room.crew_id);
   return (
     <div className="chat">
       <header className="topbar">
         <Link to="/inbox" className="back" aria-label={t('back')}><I.back /></Link>
         <button className="grow" style={{ background: 'none', border: 0, textAlign: 'left', minHeight: 44 }} onClick={() => setSheet('roster')} aria-label={t('open_roster')}><h1 style={{ fontSize: 17, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{room?.title || t('group_chat')}</h1><div className="tiny muted">{room?.member_count || members.length || ''} {t('members')} · {t('tap_roster')}</div></button>
-        <button className="sos sm" onClick={() => openSOS(room?.event_id)} aria-label={t('sos_aria')}>SOS</button>
+        <button className="sos sm" onClick={() => openSOS(room?.event_id || null)} aria-label={t('sos_aria')}>SOS</button>
         <button className="back" style={{ marginLeft: 0 }} onClick={() => setMenu(!menu)} aria-label={t('more')} aria-expanded={menu} aria-haspopup="menu"><I.more /></button>
       </header>
-      {menu && <div className="card" role="menu" style={{ position: 'absolute', right: 12, top: 56, zIndex: 30, minWidth: 190 }}>{[[t('roster'), () => { setSheet('roster'); setMenu(false); }], isHost && [t('create_poll'), () => { setSheet('poll'); setMenu(false); }], [t('mute_chat'), mute], [t('report'), () => { setSheet('report'); setMenu(false); }], [t('leave_chat'), leave], [t('cancel_my_spot'), cancelSpot]].filter(Boolean).map(([l, f]) => <button key={l} role="menuitem" className="btn ghost block" style={{ justifyContent: 'flex-start', borderRadius: 0, border: 0, borderBottom: '1px solid var(--ink)' }} onClick={f}>{l}</button>)}</div>}
+      {menu && <div className="card" role="menu" style={{ position: 'absolute', right: 12, top: 56, zIndex: 30, minWidth: 190 }}>{[[t('roster'), () => { setSheet('roster'); setMenu(false); }], isHost && [t('create_poll'), () => { setSheet('poll'); setMenu(false); }], [t('mute_chat'), mute], [t('report'), () => { setSheet('report'); setMenu(false); }], [t('leave_chat'), leave], !crew && [t('cancel_my_spot'), cancelSpot]].filter(Boolean).map(([l, f]) => <button key={l} role="menuitem" className="btn ghost block" style={{ justifyContent: 'flex-start', borderRadius: 0, border: 0, borderBottom: '1px solid var(--ink)' }} onClick={f}>{l}</button>)}</div>}
       {(live?.banner ?? room?.banner) && <div className="banner warn" style={{ borderRadius: 0 }}>{live?.banner ?? room?.banner}</div>}
       {pinned && <div className="pin"><span aria-hidden="true">📌 </span><b>{t('pinned_label')}:</b> {pinned.body}</div>}
       {ev?.meeting_point && <div className="pin" style={{ background: 'var(--chip)', color: 'var(--text)' }}><span aria-hidden="true">📍 </span><b>{ev.meeting_point}</b> · {fmtWhen(ev.starts_at)}{ev.maps_link && <> · <a href={ev.maps_link} target="_blank" rel="noreferrer">Maps</a></>}</div>}
       <div className="msgs" ref={box} role="log" aria-label={t('messages')} onScroll={() => { const b = box.current; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80; }}>
+        {room && !crew && <Catchup roomId={id} />}
+        {crew && <div className="msg sys">{t('crew_chat_note')}</div>}
         <div className="msg sys">{t('masked_note')}</div>
         {msgs.filter((m) => !blocked.includes(m.user?.id)).map((m) => {
           const mine = m.user?.id === user?.id;
@@ -90,7 +94,7 @@ export default function Chat() {
           {m.id !== user?.id && <button className="btn sm" onClick={() => { setSheet(''); setPerson({ p: m }); }} aria-label={t('report_or_block', { name: names[i] })}><I.flag size={16} />{t('report')}</button>}</div>)}</div>
         <p className="tiny muted">{t('roster_chat_note')}</p></Sheet>}
       {person && <PersonSheet person={person.p} messageId={person.mid} onClose={() => setPerson(null)} onBlocked={onBlocked} />}
-      {sheet === 'report' && <ReportSheet type="event" id={room?.event_id} onClose={() => setSheet('')} />}
+      {sheet === 'report' && <ReportSheet type={crew ? 'room' : 'event'} id={crew ? id : room?.event_id} onClose={() => setSheet('')} />}
       {sheet === 'poll' && <Sheet title={t('new_poll')} onClose={() => setSheet('')}><div className="field"><input placeholder={t('question')} aria-label={t('question')} value={pq} onChange={(e) => setPq(e.target.value)} /></div>{po.map((o, i) => <div className="field" key={i}><input placeholder={`${t('option')} ${i + 1}`} aria-label={`${t('option')} ${i + 1}`} value={o} onChange={(e) => setPo(po.map((x, j) => (j === i ? e.target.value : x)))} /></div>)}<div className="row"><button className="btn sm" onClick={() => setPo([...po, ''])}>{t('add_option')}</button><button className="btn primary grow" onClick={mkPoll}>{t('post_poll')}</button></div></Sheet>}
     </div>
   );

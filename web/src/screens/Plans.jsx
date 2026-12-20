@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, lazy, Suspense } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../ctx.jsx';
 import { get, post, arr } from '../api.js';
@@ -6,6 +6,8 @@ import { I } from '../icons.jsx';
 import { Skeleton, Empty, Cover, Money } from '../components.jsx';
 import { fmtWhen, fmtDL, setTitle, lsGet, lsSet, plural, hasDeposit } from '../util.js';
 
+const Memories = lazy(() => import('../r5/Boards.jsx').then((m) => ({ default: m.Memories })));
+const CrewsSection = lazy(() => import('../r5/Boards.jsx').then((m) => ({ default: m.CrewsSection })));
 const evLink = (e, extra = '') => `/e/${e.slug || e.id}${extra}`;
 const DONE_KEY = 'chalo_prompts_done';
 
@@ -59,7 +61,7 @@ export function Plans() {
   const [tab, setTab] = useState(null);
   const [data, setData] = useState(null);
   const [counts, setCounts] = useState(null);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(''); const [hasMem, setHasMem] = useState(false);
   useEffect(() => setTitle(t('plans')), [t]);
   const load = useCallback((tb) => {
     setData(null); setErr('');
@@ -79,10 +81,12 @@ export function Plans() {
         {user && <SafetyPrompts />}
         <div className="seg three" role="tablist" aria-label={t('plans')} style={{ marginBottom: 12 }}>{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={cur === k} className={cur === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{counts && counts[k] > 0 ? <span className="tcount"> {counts[k]}</span> : null}</button>)}</div>
         {err && <div className="banner bad" role="alert" style={{ marginBottom: 10 }}>{err}</div>}
+        {user && cur === 'past' && <Suspense fallback={null}><Memories onState={setHasMem} /></Suspense>}
         {!user ? <Empty emoji="🎟️" text={t('login_see_plans')}><button className="btn primary" onClick={requireLogin}>{t('log_in')}</button></Empty>
           : data === null ? <Skeleton cards n={2} />
+          : cur === 'past' && hasMem && data.filter((it) => it.registration?.state !== 'attended').length === 0 ? null
           : data.length === 0 ? <Empty text={cur === 'past' ? t('empty_past') : cur === 'confirmed' ? t('empty_confirmed') : t('empty_interested')}><Link className="btn primary" to="/">{t('explore_plans')}</Link></Empty>
-          : <div className="stack">{data.map((it, i) => <PlanCard key={it.registration?.id || i} it={it} />)}</div>}
+          : <div className="stack">{(cur === 'past' && hasMem ? data.filter((it) => it.registration?.state !== 'attended') : data).map((it, i) => <PlanCard key={it.registration?.id || i} it={it} />)}</div>}
       </main>
     </>
   );
@@ -111,7 +115,7 @@ function PlanCard({ it }) {
   );
 }
 
-const NT = { cohost_invite: ['🤝', 'info'], cohost_accepted: ['🤝', 'ok'], no_show_final: ['⚠️', 'bad'], attendance_claim_accepted: ['✅', 'ok'], attendance_claim_rejected: ['ℹ️', 'info'], attendance_claim: ['📝', 'info'], waitlist_claim: ['🎟️', 'warn'], waitlist_promoted: ['🎉', 'ok'], refund: ['↩️', 'info'], checkin_refund: ['↩️', 'info'], approved: ['✅', 'ok'], readmitted: ['✅', 'ok'], rejected: ['🚫', 'bad'], deadline_extended: ['⏳', 'info'], confirmed: ['🎉', 'ok'], event_cancelled: ['😔', 'bad'], chat_open: ['💬', 'ok'], announcement: ['📣', 'warn'], approval_request: ['🙋', 'info'], payment_failed: ['⚠️', 'bad'], no_show: ['⚠️', 'bad'], rate_prompt: ['⭐', 'info'], removed: ['🚫', 'bad'], postponed: ['🗓️', 'warn'], confirm_window: ['⏰', 'warn'], confirm_reminder: ['⏰', 'warn'], event_confirmed: ['🎉', 'ok'], event_unconfirmed: ['📉', 'warn'], claim_expired: ['⌛', 'info'], run_anyway: ['👍', 'info'], event_updated: ['📝', 'info'], arrived_safe: ['🛡️', 'ok'], reached_home: ['🏠', 'ok'] };
+const NT = { cohost_invite: ['🤝', 'info'], cohost_accepted: ['🤝', 'ok'], no_show_final: ['⚠️', 'bad'], attendance_claim_accepted: ['✅', 'ok'], attendance_claim_rejected: ['ℹ️', 'info'], attendance_claim: ['📝', 'info'], waitlist_claim: ['🎟️', 'warn'], waitlist_promoted: ['🎉', 'ok'], refund: ['↩️', 'info'], checkin_refund: ['↩️', 'info'], approved: ['✅', 'ok'], readmitted: ['✅', 'ok'], rejected: ['🚫', 'bad'], deadline_extended: ['⏳', 'info'], confirmed: ['🎉', 'ok'], event_cancelled: ['😔', 'bad'], chat_open: ['💬', 'ok'], announcement: ['📣', 'warn'], approval_request: ['🙋', 'info'], payment_failed: ['⚠️', 'bad'], no_show: ['⚠️', 'bad'], rate_prompt: ['⭐', 'info'], removed: ['🚫', 'bad'], postponed: ['🗓️', 'warn'], confirm_window: ['⏰', 'warn'], confirm_reminder: ['⏰', 'warn'], event_confirmed: ['🎉', 'ok'], event_unconfirmed: ['📉', 'warn'], claim_expired: ['⌛', 'info'], run_anyway: ['👍', 'info'], event_updated: ['📝', 'info'], arrived_safe: ['🛡️', 'ok'], reached_home: ['🏠', 'ok'], crew_offer: ['🫖', 'info'], crew_event_invite: ['🫖', 'info'], request_fulfilled: ['🙌', 'ok'], series_confirm: ['📅', 'warn'], series_reconfirm: ['📅', 'info'], run_again: ['🔁', 'ok'] };
 const DECIDE_TYPES = ['confirm_window', 'confirm_reminder', 'event_confirmed'];
 
 function Left({ to }) {
@@ -127,7 +131,8 @@ function NotifItem({ n }) {
   const by = n.data?.confirm_by;
   const claim = n.type === 'waitlist_claim' ? (n.data?.claim_by || n.data?.claim_expires_at) : null;
   const safe = n.type === 'arrived_safe' || n.type === 'reached_home';
-  const to = n.event_id ? `/e/${n.event_id}${decide || n.type === 'waitlist_claim' || n.type === 'waitlist_promoted' ? '?confirm=1' : ''}` : null;
+  const evId = n.event_id || n.data?.event_id;
+  const to = n.type === 'crew_offer' ? '/inbox' : n.type === 'series_confirm' ? '/host' : evId ? `/e/${evId}${decide || n.type === 'waitlist_claim' || n.type === 'waitlist_promoted' ? '?confirm=1' : ''}` : null;
   const invId = n.type === 'cohost_invite' ? n.data?.invite_id : null;
   const [inv, setInv] = useState(null); // null | 'accepted' | 'declined' | 'gone'
   const nav = useNavigate();
@@ -189,6 +194,7 @@ export function Inbox() {
       <header className="topbar"><h1>{t('inbox')}</h1></header>
       <main className="page">
         {user && <SafetyPrompts />}
+        {user && <Suspense fallback={null}><CrewsSection /></Suspense>}
         {user && <Notifications />}
         <h2 style={{ marginBottom: 6 }}>{t('group_chats')}</h2>
         <div className="banner info small" style={{ marginBottom: 12 }}>{t('chats_info')}</div>

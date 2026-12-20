@@ -3,7 +3,9 @@ import { Link, useParams } from 'react-router-dom';
 import { useApp } from '../ctx.jsx';
 import { get, post, del, arr, download } from '../api.js';
 import { I } from '../icons.jsx';
-import { Skeleton, Empty, Sheet, Progress } from '../components.jsx';
+import { Skeleton, Empty, Sheet, Progress, Reliability } from '../components.jsx';
+import { HostCards, SeriesConfirm, RunAgainSheet, SaveTemplateSheet, TemplatesSheet, SameAgainSheet } from '../r5/HostTools.jsx';
+import { FollowPrefs } from '../r5/Small.jsx';
 import { fmtWhen, rupees, setTitle, initial, localInputToIso, isoToLocalInput, tierName, uniqueNames, plural, avColor, statusLabel } from '../util.js';
 
 const Back = ({ to = '/host' }) => { const { t } = useApp(); return <Link to={to} className="back" aria-label={t('back')}><I.back /></Link>; };
@@ -25,6 +27,7 @@ export function HostDash() {
       <main className="page stack">
         {noHost ? <div className="card pad stack-s"><h2>{t('become_host')}</h2><p className="small muted">{t('become_host_note')}</p>{[['display_name', t('host_name')], ['handle', t('host_handle')], ['bio', t('short_bio')]].map(([k, l]) => <div className="field" key={k}><label className="f" htmlFor={'h_' + k}>{l}</label><input id={'h_' + k} value={h[k]} onChange={(e) => setH({ ...h, [k]: k === 'handle' ? e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') : e.target.value })} /></div>)}<button className="btn primary block" disabled={!h.display_name || h.handle.length < 3} onClick={mkHost}>{t('create_host')}</button></div> : <>
         <Link to="/host/new" className="btn primary block"><I.plus size={20} />{t('create_plan')}</Link>
+        <button className="btn block" onClick={() => setSheet({ kind: 'templates' })}>{t('tpl_start')}</button>
         {items === null ? <Skeleton cards n={2} /> : items.length === 0 ? <Empty text={t('empty_host')} /> :
           items.map((e) => (
             <div key={e.id} className="card" style={{ overflow: 'visible' }}><div className="cbody stack-s">
@@ -32,6 +35,7 @@ export function HostDash() {
               <div className="small muted">{fmtWhen(e.starts_at)} · {e.area}</div>
               <Progress p={e.progress} />
               <div className="small">{[e.sure != null && t('n_sure', { n: e.sure }), e.maybe != null && t('n_maybe', { n: e.maybe }), e.waitlist > 0 && t('n_waitlist', { n: e.waitlist })].filter(Boolean).join(' · ')}</div>
+              <SeriesConfirm e={e} onDone={load} />
               {e.pending_approvals > 0 && <div className="banner warn row between wrap" role="status"><b>{t('n_need_approval', { n: e.pending_approvals })}</b><button className="btn sm primary" onClick={() => approveAll(e)}>{t('approve_all')}</button></div>}
               <div className="row" style={{ position: 'relative' }}>
                 <Link className="btn primary sm grow" to={`/host/roster/${e.id}`}><I.people size={18} />{t('roster')}{e.pending_approvals > 0 && <span className="tag bad" style={{ marginLeft: 4 }}>{e.pending_approvals}</span>}</Link>
@@ -44,14 +48,21 @@ export function HostDash() {
                   {['confirmed', 'running'].includes(e.status) && <button role="menuitem" onClick={() => { setMenu(null); act(e.id, 'complete'); }}>{t('mark_complete')}</button>}
                   {['published', 'confirmed', 'full'].includes(e.status) && <button role="menuitem" onClick={() => { setMenu(null); setSheet({ kind: 'postpone', e }); }}>{t('postpone')}</button>}
                   <button role="menuitem" onClick={() => { setMenu(null); act(e.id, 'clone'); }}>{t('clone')}</button>
+                  {e.status === 'completed' && <button role="menuitem" onClick={() => { setMenu(null); setSheet({ kind: 'again', e }); }}>{t('ra_h')}</button>}
+                  {['completed', 'confirmed', 'published'].includes(e.status) && <button role="menuitem" onClick={() => { setMenu(null); setSheet({ kind: 'same', e }); }}>{t('sa_h')}</button>}
+                  {e.status !== 'draft' && <button role="menuitem" onClick={() => { setMenu(null); setSheet({ kind: 'tpl', e }); }}>{t('tpl_save')}</button>}
                   {['draft', 'cancelled'].includes(e.status) && <button role="menuitem" style={{ color: 'var(--error-text)' }} onClick={() => { setMenu(null); remove(e); }}>{t('delete')}</button>}
                   {!['completed', 'cancelled', 'draft'].includes(e.status) && <button role="menuitem" style={{ color: 'var(--error-text)' }} onClick={() => { setMenu(null); setSheet({ kind: 'cancel', e }); }}>{t('cancel_plan_dots')}</button>}
                 </div>}
               </div>
-              </div></div>))}</>}
+              </div></div>))}<HostCards /></>}
       </main>
       {sheet?.kind === 'cancel' && <Sheet title={t('cancel_plan_q')} onClose={() => setSheet(null)}><p>{t('cancel_plan_note')}</p><p className="small muted">{sheet.e.title}</p><div className="stack-s"><button className="btn danger block" onClick={() => { const id = sheet.e.id; setSheet(null); act(id, 'cancel'); }}>{t('yes_cancel_plan')}</button><button className="btn block" onClick={() => setSheet(null)}>{t('keep_plan')}</button></div></Sheet>}
       {sheet?.kind === 'postpone' && <PostponeSheet e={sheet.e} onClose={() => setSheet(null)} onGo={(iso) => { const id = sheet.e.id; setSheet(null); act(id, 'postpone', { starts_at: iso }); }} />}
+      {sheet?.kind === 'again' && <RunAgainSheet e={sheet.e} onClose={() => setSheet(null)} onDone={load} />}
+      {sheet?.kind === 'same' && <SameAgainSheet e={sheet.e} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'tpl' && <SaveTemplateSheet e={sheet.e} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'templates' && <TemplatesSheet onClose={() => setSheet(null)} />}
       {sheet?.kind === 'skipped' && <SkippedSheet r={sheet.r} onClose={() => setSheet(null)} />}
     </>
   );
@@ -190,7 +201,7 @@ export function HostRoster() {
   const total = groups.reduce((a, g) => a + g.members.length, 0);
   const pending = d?.pending_approval?.length || d?.counts?.pending_approval || 0;
   const row = (g, r, name) => (
-    <div key={r.registration_id} className="listitem"><div className="ic" style={{ background: (r.avatar?.color || avColor(r.first_name)), borderRadius: '50%' }} aria-hidden="true">{r.avatar?.emoji || initial(r.first_name)}</div><div className="grow"><b>{name}</b> {r.verified && <span className="tag ok"><I.tick size={11} />{t('verified')}</span>}<div className="tiny muted">{r.gender}{r.seats > 1 ? ` · ${plural(r.seats, 'seat')}` : ''}{r.deposit_held_paise ? ` · ${t('deposit_held', { amt: rupees(r.deposit_held_paise) })}` : ''}{g.key === 'waitlist' && r.waitlist_position ? ` · #${r.waitlist_position}` : ''}</div></div>
+    <div key={r.registration_id} className="listitem"><div className="ic" style={{ background: (r.avatar?.color || avColor(r.first_name)), borderRadius: '50%' }} aria-hidden="true">{r.avatar?.emoji || initial(r.first_name)}</div><div className="grow"><b>{name}</b> {r.verified && <span className="tag ok"><I.tick size={11} />{t('verified')}</span>}<div className="tiny muted">{r.attendee_reliability && <span className={'tag rel-' + r.attendee_reliability} style={{ marginRight: 4 }} title={t('rel_host_only')}>{t('rel_att_' + r.attendee_reliability)}</span>}{r.gender}{r.seats > 1 ? ` · ${plural(r.seats, 'seat')}` : ''}{r.deposit_held_paise ? ` · ${t('deposit_held', { amt: rupees(r.deposit_held_paise) })}` : ''}{g.key === 'waitlist' && r.waitlist_position ? ` · #${r.waitlist_position}` : ''}</div></div>
       {g.key === 'pending_approval' ? <div className="row"><button className="btn sm primary" onClick={() => act(`/host/registrations/${r.registration_id}/approve`, {}, t('approved'))}>{t('approve')}</button><button className="btn sm" onClick={() => act(`/host/registrations/${r.registration_id}/reject`, {}, t('rejected'))}>{t('reject')}</button></div>
         : g.key === 'sure' ? (r.checked_in_at || r.state === 'attended' ? <span className="tag ok"><I.tick size={11} />{t('checked_in_tag')}</span> : <button className="btn sm teal" onClick={() => checkIn({ registration_id: r.registration_id })}>{t('check_in')}</button>)
         : g.key === 'maybe' ? <span className="tag warn">{t('not_paid')}</span> : null}</div>);
@@ -229,7 +240,7 @@ export function HostPage() {
     <>
       <header className="topbar"><Back to="/" /><h1>{host.display_name}</h1></header>
       <main className="page stack">
-        <div className="hero"><h2 style={{ fontSize: 24 }}>{host.display_name} {host.verified && <span className="tag ok"><I.tick size={12} />{t('verified')}</span>}</h2><p className="small" style={{ margin: '6px 0' }}>{host.bio}</p><div className="small">@{host.handle}{host.tier ? ` · ${tierName(host.tier)}` : ''}{host.followers != null ? ` · ${plural(host.followers, 'follower')}` : ''}</div><button className={'btn sm ' + (d.following ? '' : 'primary')} aria-pressed={!!d.following} style={{ marginTop: 10 }} onClick={follow}>{d.following ? t('following') : t('follow_host')}</button></div>
+        <div className="hero"><h2 style={{ fontSize: 24 }}>{host.display_name} {host.verified && <span className="tag ok"><I.tick size={12} />{t('verified')}</span>}</h2><p className="small" style={{ margin: '6px 0' }}>{host.bio}</p><div className="small">@{host.handle}{host.tier ? ` · ${tierName(host.tier)}` : ''}{host.followers != null ? ` · ${plural(host.followers, 'follower')}` : ''}</div><div style={{ marginTop: 6 }}><Reliability r={host.reliability} verified={host.verified} block />{host.women_hosted && <span className="tag women" style={{ marginLeft: 4 }}>{t('women_hosted')}</span>}</div><button className={'btn sm ' + (d.following ? '' : 'primary')} aria-pressed={!!d.following} style={{ marginTop: 10 }} onClick={follow}>{d.following ? t('following') : t('follow_host')}</button>{d.following && <FollowPrefs handle={handle} />}</div>
         <div className="banner warn small">{host.demo ? t('demo_host') + ' ' : ''}{t('all_made_up')}</div>{host.avg_rating && <div className="small">★ {host.avg_rating} · {plural(host.rating_count, 'review')} · {plural(host.events_hosted, 'plan')} {t('hosted')}</div>}
         <h2>{t('upcoming_plans')}</h2>
         {events.length === 0 ? <Empty text={t('no_upcoming')} /> : events.map((e) => <Link key={e.id} to={`/e/${e.slug || e.id}`} className="listitem"><div className="ic" style={{ background: 'var(--haldi)' }} aria-hidden="true">{e.cover?.emoji}</div><div className="grow"><b>{e.title}</b><div className="small muted">{fmtWhen(e.starts_at)}</div></div></Link>)}

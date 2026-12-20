@@ -3,6 +3,8 @@ import { parseEvent } from './events.js';
 import { counts, depositDue, refundPct, isStaff, isOwner, getReg, menSeats, disputeEndsAt, getEvent } from './lifecycle.js';
 import * as pay from './payments.js';
 import { tiersOf, summaryText, summaryLines } from './refund.js';
+import { hostReliability, womenHosted, cardExtras, familiarStats } from './r5/derive.js';
+import { cameWithFriendCount, inviteInfo } from './r5/invites.js';
 
 export const AVATAR_EMOJI = ['🦚', '🐯', '🦋', '🌻', '🐘', '🥭', '🪁', '🌶️', '🐒', '🪔', '🦜', '🍃'];
 export const AVATAR_COLORS = ['#FF5A1F', '#FFC21A', '#0E8F8A', '#F2548B', '#2F9E5B', '#7A8B3A'];
@@ -26,7 +28,7 @@ export function hostSummary(ctx, hostId) {
   const fol = ctx.get('SELECT COUNT(*) n FROM host_follows WHERE host_id=?', hostId).n;
   return { id: h.id, handle: h.handle, display_name: h.display_name, bio: h.bio, verified: !!h.verified, tier: h.tier,
     reliability_score: h.reliability_score, events_hosted: done, avg_rating: r.n ? Math.round(r.a * 10) / 10 : null, rating_count: r.n,
-    followers: fol, city_id: h.city_id, demo: !!h.demo, cover: jparse(h.cover, null) };
+    followers: fol, city_id: h.city_id, demo: !!h.demo, cover: jparse(h.cover, null), reliability: hostReliability(ctx, hostId), women_hosted: womenHosted(ctx, h), women_hosted_basis: 'self_declared' };
 }
 
 export function progress(ctx, ev) {
@@ -94,7 +96,8 @@ export function eventCard(ctx, ev, viewer, geo) {
     id: e.id, slug: e.slug, title: e.title, category: e.category, kind: e.kind, cover: e.cover, city_id: e.city_id, area: e.area, venue_name: e.venue_name,
     lat: vc.lat, lng: vc.lng, starts_at: e.starts_at, ends_at: e.ends_at, price_paise: e.price_paise, deposit: depositView(ev), status: e.status,
     status_label: STATUS_LABELS[e.status] || e.status, vibe_tags: e.vibe_tags, join_mode: e.join_mode, gender_rule: e.gender_rule, require_verified_gender: !!e.require_verified_gender, difficulty: e.difficulty, first_timer_buddy: !!e.first_timer_buddy,
-    progress: progress(ctx, ev), host: host && { id: host.id, handle: host.handle, display_name: host.display_name, verified: !!host.verified, tier: host.tier },
+    progress: progress(ctx, ev), host: host && { id: host.id, handle: host.handle, display_name: host.display_name, verified: !!host.verified, tier: host.tier, reliability: hostReliability(ctx, host.id) },
+    ...cardExtras(ctx, ev, e),
     ...photoFields(e), location_source: e.location_source || null,
     demo: !!e.demo, my_state: reg && ['maybe', 'sure', 'waitlist', 'pending_approval', 'attended'].includes(reg.state) ? reg.state : null,
   };
@@ -102,7 +105,7 @@ export function eventCard(ctx, ev, viewer, geo) {
   return card;
 }
 
-export function eventDetail(ctx, ev, viewer) {
+export function eventDetail(ctx, ev, viewer, opts = {}) {
   const e = parseEvent(ev);
   const staff = viewer && (isStaff(ctx, ev, viewer.id) || viewer.is_admin);
   const reg = viewer ? ctx.get('SELECT * FROM registrations WHERE event_id=? AND user_id=?', ev.id, viewer.id) : null;
@@ -143,6 +146,10 @@ export function eventDetail(ctx, ev, viewer) {
   if (confirmed || staff) { d.meeting_point = e.meeting_point; d.maps_link = safeMapsLink(e.maps_link); }
   if (staff) { d.emergency_contact = e.emergency_contact; d.visibility = e.visibility; d.share_token = e.share_token; d.can_edit = isOwner(ctx, ev, viewer.id); }
   d.meeting_point_locked = !(confirmed || staff);
+  d.came_with_friend_count = cameWithFriendCount(ctx, ev.id);
+  d.early_access_until = ev.early_access_until && ev.early_access_until > ctx.nowISO() ? ev.early_access_until : null;
+  if (viewer && !staff) Object.assign(d, familiarStats(ctx, ev, viewer));
+  if (opts.inviteToken) d.invite = inviteInfo(ctx, ev, opts.inviteToken);
   return d;
 }
 

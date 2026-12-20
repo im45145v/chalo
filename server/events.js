@@ -308,7 +308,7 @@ export function publishEvent(ctx, ev, actorId, opts = {}) {
     for (const hook of publishHooks) hook(ctx, getEvent(ctx, ev.id), opts);
     const warnings = ev.min_seats < 4 ? [{ code: 'MIN_SEATS_LOW', message: 'Groups under 4 are fragile; consider min_seats >= 4.' }] : [];
     if (ev.lat == null || ev.lng == null) warnings.push({ code: 'NO_COORDS', message: 'No map location set, so this plan will not show up in "near me" searches. Pick a named area or drop a pin.' });
-    return { event: out, warnings };
+    return { event: getEvent(ctx, ev.id), warnings };
   });
 }
 

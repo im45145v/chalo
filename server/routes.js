@@ -14,6 +14,12 @@ import { renderRow } from './outbound.js';
 import { availableLocales, isSupportedLocale, normalizeLocale } from '../shared/i18n.js';
 import { nextAction } from './plans.js';
 import { mountRound3 } from './routes_r3.js';
+import { mountRound5 } from './r5/index.js';
+import './r5/hooks.js';
+import * as INV from './r5/invites.js';
+import { attendeeReliability, womenHosted } from './r5/derive.js';
+import * as CREW from './r5/crews.js';
+import { parseNl } from './r5/nl.js';
 
 const h = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r !== undefined && !res.headersSent) res.json(r); } catch (e) { next(e); } };
 
@@ -150,6 +156,20 @@ export function buildRouter(ctx) {
     if (q.maxPrice !== undefined && q.maxPrice !== '') { const mp = Number(q.maxPrice); if (!isFinite(mp)) throw err(400, 'VALIDATION', 'maxPrice must be a number (rupees)'); f.maxPrice = mp; }
     if (q.vibe) f.vibe = String(q.vibe);
     if (q.q) f.q = String(q.q).toLowerCase();
+    if (q.micro_plan !== undefined && q.micro_plan !== '') f.micro = ['1', 'true', 'yes'].includes(String(q.micro_plan));
+    const hhmm = (v, name) => { const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(v)); if (!m) throw err(400, 'VALIDATION', `${name} must be HH:MM (24h, IST)`); return Number(m[1]) * 60 + Number(m[2]); };
+    if (q.after !== undefined && q.after !== '') f.after = hhmm(q.after, 'after');
+    if (q.before !== undefined && q.before !== '') f.before = hhmm(q.before, 'before');
+    if (q.weekday !== undefined && q.weekday !== '') {
+      const v = String(q.weekday).toLowerCase();
+      if (['1', 'true', 'yes'].includes(v)) f.weekdays = [1, 2, 3, 4, 5];
+      else if (['0', 'false', 'no'].includes(v)) f.weekdays = [0, 6];
+      else { const names = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 }; const ds = v.split(',').map((x) => names[x.trim().slice(0, 3)]); if (ds.some((x) => x === undefined)) throw err(400, 'VALIDATION', 'weekday must be 1 (Mon-Fri), 0 (weekend) or day names like mon,tue'); f.weekdays = ds; }
+    }
+    if (q.office_zone) f.office_zone = String(q.office_zone).toLowerCase();
+    if (q.community) f.community = String(q.community);
+    if (q.collection) f.collection = String(q.collection).toLowerCase();
+    if (q.women_hosted !== undefined && q.women_hosted !== '') f.women_hosted = ['1', 'true', 'yes'].includes(String(q.women_hosted));
     if (q.lat !== undefined || q.lng !== undefined || q.radius_km !== undefined) {
       const lat = q.lat === undefined || String(q.lat).trim() === '' ? NaN : Number(q.lat), lng = q.lng === undefined || String(q.lng).trim() === '' ? NaN : Number(q.lng);
       if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw err(400, 'VALIDATION', 'lat and lng required and valid');
@@ -171,6 +191,17 @@ export function buildRouter(ctx) {
     if (f.maxPrice !== undefined && !skip.includes('maxPrice') && e.price_paise > f.maxPrice * 100) return false;
     if (f.vibe && !skip.includes('vibe') && !jparse(e.vibe_tags, []).includes(f.vibe)) return false;
     if (f.q && !skip.includes('q') && ![e.title, e.description, e.area, e.venue_name].some((x) => (x || '').toLowerCase().includes(f.q))) return false;
+    if (f.micro !== undefined && !skip.includes('micro') && !!e.micro_plan !== f.micro) return false;
+    if (f.after !== undefined || f.before !== undefined || f.weekdays) {
+      const ist = new Date(Date.parse(e.starts_at) + 330 * 60000), mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+      if (f.after !== undefined && mins < f.after) return false;
+      if (f.before !== undefined && mins > f.before) return false;
+      if (f.weekdays && !f.weekdays.includes(ist.getUTCDay())) return false;
+    }
+    if (f.office_zone && !(e.office_zone || '').toLowerCase().includes(f.office_zone)) return false;
+    if (f.community && !jparse(e.community_ids, []).includes(f.community)) return false;
+    if (f.collection && !jparse(e.collection, []).includes(f.collection)) return false;
+    if (f.women_hosted !== undefined && womenHosted(ctx, ctx.get('SELECT * FROM hosts WHERE id=?', e.host_id)) !== f.women_hosted) return false;
     if (f.radius !== undefined && !skip.includes('radius') && !(e.lat != null && haversineKm(f.geo.lat, f.geo.lng, pubLat(e), pubLng(e)) <= f.radius)) return false;
     return true;
   });
@@ -220,8 +251,11 @@ export function buildRouter(ctx) {
   };
   r.get('/events', h((req) => {
     const q = req.query, now = ctx.nowISO();
-    const all = ctx.all(`SELECT * FROM events WHERE status IN ('published','confirmed','full') AND visibility='public' AND starts_at>? ORDER BY starts_at`, now);
-    const f = parseEventFilters(q), geo = f.geo || null;
+    const all = ctx.all(`SELECT * FROM events WHERE status IN ('published','confirmed','full') AND visibility='public' AND starts_at>? ORDER BY starts_at`, now)
+      .filter((e) => !(e.early_access_until && e.early_access_until > now) || L.canView(ctx, e, req.user, null)); // early access: followers only
+    let nlInfo = null, qq = q;
+    if (typeof q.nl === 'string' && q.nl.trim()) { nlInfo = parseNl(q.nl.slice(0, 200)); qq = { ...nlInfo.params, ...Object.fromEntries(Object.entries(q).filter(([k, v]) => k !== 'nl' && v !== '' && v !== undefined)) }; }
+    const f = parseEventFilters(qq), geo = f.geo || null;
     const sort = q.sort || 'soonest';
     if (!['soonest', 'distance'].includes(sort)) throw err(400, 'VALIDATION', 'sort must be soonest|distance');
     if (sort === 'distance' && !geo) throw err(400, 'VALIDATION', 'sort=distance needs lat & lng');
@@ -229,15 +263,17 @@ export function buildRouter(ctx) {
     const cards = rows.map((e) => S.eventCard(ctx, e, req.user, geo));
     if (sort === 'distance') cards.sort((a, b) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9) || a.starts_at.localeCompare(b.starts_at));
     const out = { events: cards, count: cards.length };
-    const filtered = ['range', 'area', 'category', 'maxPrice', 'vibe', 'q', 'radius'].some((k) => f[k] !== undefined);
+    if (nlInfo) { out.applied_filters = nlInfo.applied_filters.filter((a) => qq[a.key] === undefined || String(qq[a.key]) === String(a.value) || a.key === 'vibe_hint'); out.nl = { query: q.nl, unmatched: nlInfo.unmatched }; }
+    const filtered = ['range', 'area', 'category', 'maxPrice', 'vibe', 'q', 'radius', 'micro', 'after', 'before', 'weekdays', 'office_zone', 'community', 'collection', 'women_hosted'].some((k) => f[k] !== undefined);
     if (!cards.length && filtered) { out.suggestions = emptySuggestions(all, f); out.women_only_nearby = womenOnlyNearby(all, f); }
     return out;
   }));
-  const tokenOf = (req) => (typeof req.query.t === 'string' ? req.query.t : typeof req.body?.share_token === 'string' ? req.body.share_token : null);
+  const tokenOf = (req) => (typeof req.query.t === 'string' ? req.query.t : typeof req.body?.share_token === 'string' ? req.body.share_token : typeof req.query.inv === 'string' ? req.query.inv : typeof req.body?.invite_token === 'string' ? req.body.invite_token : null);
+  const inviteTokenOf = (req) => (typeof req.query.inv === 'string' ? req.query.inv : typeof req.body?.invite_token === 'string' ? req.body.invite_token : null);
   r.get('/events/:idOrSlug', h((req) => {
     const ev = resolveEvent(req.params.idOrSlug), u = req.user;
     L.assertCanView(ctx, ev, u, tokenOf(req));
-    const d = S.eventDetail(ctx, ev, u);
+    const d = S.eventDetail(ctx, ev, u, { inviteToken: inviteTokenOf(req) });
     return { event: d, ...d };
   }));
   r.get('/events/:slug/share', h((req) => {
@@ -250,7 +286,8 @@ export function buildRouter(ctx) {
   r.post('/events/:id/interest', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id), b = req.body || {};
     const out = L.registerInterest(ctx, u, ev.id, { state: b.state || 'maybe', seats: b.seats, answers: b.answers && typeof b.answers === 'object' ? b.answers : null, buddy_opt_in: !!b.buddy_opt_in, shareToken: tokenOf(req) });
-    return { ...out, registration: S.regView(ctx, out.registration, ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)) };
+    const invite = inviteTokenOf(req) ? INV.applyInvite(ctx, u, ev, inviteTokenOf(req)) : undefined;
+    return { ...out, registration: S.regView(ctx, L.getReg(ctx, out.registration.id), ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)), ...(invite ? { invite } : {}) };
   }));
   r.post('/events/:id/confirm', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id);
@@ -329,7 +366,8 @@ export function buildRouter(ctx) {
       ctx.run('DELETE FROM would_meet_again WHERE event_id=? AND from_user=?', ev.id, u.id);
       for (const id of new Set(ids)) if (id !== u.id && att.has(id)) ctx.run('INSERT INTO would_meet_again(event_id,from_user,to_user,created_at) VALUES (?,?,?,?)', ev.id, u.id, id, ctx.nowISO());
     });
-    return { ok: true, matches: matchesFor(ev.id, u.id) };
+    const crews = ev.status === 'completed' ? CREW.offerCrews(ctx, ev) : [];
+    return { ok: true, matches: matchesFor(ev.id, u.id), crews_offered: crews.length };
   }));
   const matchesFor = (evId, uid) => ctx.all(`SELECT u.* FROM would_meet_again a JOIN would_meet_again b ON b.event_id=a.event_id AND b.from_user=a.to_user AND b.to_user=a.from_user JOIN users u ON u.id=a.to_user WHERE a.event_id=? AND a.from_user=?`, evId, uid).map(S.publicUser);
   r.get('/events/:id/would-meet-again', h((req) => {
@@ -392,7 +430,7 @@ export function buildRouter(ctx) {
     return { events: rows.map((e) => { const c = L.counts(ctx, e.id); return { ...S.eventCard(ctx, e, req.user), pending_approvals: c.pending, sure: c.sure, maybe: c.maybe, waitlist: c.waitlist, share_token: e.share_token, deposit_held_paise: ctx.get(`SELECT COALESCE(SUM(amount_paise-refunded_paise-forfeited_paise),0) s FROM payments WHERE event_id=? AND status='captured'`, e.id).s }; }) };
   }));
   r.patch('/host/events/:id', h((req) => { const ev = staffEvent(req, true); const out = E.updateEvent(ctx, ev, req.body || {}); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings, ignored_fields: out.ignored_fields }; }));
-  r.post('/host/events/:id/publish', h((req) => { const ev = staffEvent(req, true); const out = E.publishEvent(ctx, ev, req.user.id); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings }; }));
+  r.post('/host/events/:id/publish', h((req) => { const ev = staffEvent(req, true); const out = E.publishEvent(ctx, ev, req.user.id, { early_access_hours: req.body?.early_access_hours }); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings }; }));
   r.post('/host/events/:id/cancel', h((req) => { const ev = staffEvent(req, true); const out = L.cancelEvent(ctx, ev.id, { reason: maskField(String(req.body?.reason || 'host_cancel').slice(0, 200), 'reason').text, actor: req.user.id }); return { ...out, event: S.eventDetail(ctx, L.getEvent(ctx, ev.id), req.user) }; }));
   r.post('/host/events/:id/postpone', h((req) => { const ev = staffEvent(req, true); const out = L.postponeEvent(ctx, ev.id, req.body?.starts_at, req.body?.ends_at); return { event: S.eventDetail(ctx, out, req.user) }; }));
   r.post('/host/events/:id/complete', h((req) => { const ev = staffEvent(req, true); if (ctx.nowISO() < ev.ends_at) throw err(409, 'TOO_EARLY', 'You can mark the plan complete only after it ends'); return { event: S.eventDetail(ctx, L.completeEvent(ctx, ev.id, { actor: req.user.id }), req.user) }; }));
@@ -408,7 +446,7 @@ export function buildRouter(ctx) {
     const ev = staffEvent(req);
     const rows = ctx.all(`SELECT r.*, u.name, u.gender, u.avatar, u.verified FROM registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.created_at`, ev.id);
     const mk = (x) => ({ registration_id: x.id, user_id: x.user_id, first_name: firstName(x.name), avatar: jparse(x.avatar, null), verified: !!x.verified, gender: x.gender, state: x.state, seats: x.seats,
-      answers: jparse(x.answers, {}), deposit_held_paise: pay.heldForReg(ctx, x.id), checked_in_at: x.checked_in_at, qr_token: undefined, waitlist_at: x.waitlist_at, claim_expires_at: x.claim_expires_at, buddy_opt_in: !!x.buddy_opt_in });
+      answers: jparse(x.answers, {}), deposit_held_paise: pay.heldForReg(ctx, x.id), checked_in_at: x.checked_in_at, qr_token: undefined, waitlist_at: x.waitlist_at, claim_expires_at: x.claim_expires_at, buddy_opt_in: !!x.buddy_opt_in, ...(ev.join_mode === 'approval' ? { attendee_reliability: attendeeReliability(ctx, x.user_id) } : {}) });
     const all = rows.map(mk);
     const G = { sure: all.filter((x) => ['sure', 'attended'].includes(x.state)).sort((a, b) => (b.state === 'attended') - (a.state === 'attended')), maybe: all.filter((x) => x.state === 'maybe'),
       waitlist: all.filter((x) => x.state === 'waitlist'), pending_approval: all.filter((x) => x.state === 'pending_approval'), others: all.filter((x) => ['cancelled', 'rejected', 'no_show', 'refunded'].includes(x.state)) };
@@ -437,6 +475,7 @@ export function buildRouter(ctx) {
   r.post('/host/registrations/:id/approve', h((req) => ({ registration: L.approveRegistration(ctx, need(req), req.params.id, true) })));
   r.post('/host/registrations/:id/reject', h((req) => ({ registration: L.approveRegistration(ctx, need(req), req.params.id, false) })));
   mountRound3(r, { ctx, h, need, needHost, staffEvent, resolveEvent });
+  mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, resolveEvent, hostOf, tokenOf });
 
   // ---- safety
   r.post('/reports', h((req) => {

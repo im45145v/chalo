@@ -3,11 +3,13 @@ import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../ctx.jsx';
 import { get, post, swr } from '../api.js';
 import { I } from '../icons.jsx';
-import { Cover, Gallery, Progress, Pills, GenderBar, Avatars, Sheet, Skeleton, DetailSkeleton, QrCode, Confetti, Chai, Toggle, Money } from '../components.jsx';
+import { Cover, Gallery, Progress, Pills, GenderBar, Avatars, Sheet, Skeleton, DetailSkeleton, QrCode, Confetti, Chai, Toggle, Money, Reliability } from '../components.jsx';
+import { TicketSheet, InviteSheet } from '../r5/Share.jsx';
+import { ThanksRow } from '../r5/Boards.jsx';
+import { Translate, FamiliarLine, HoldSpot } from '../r5/Small.jsx';
 import { DecideCard } from './Plans.jsx';
 import { SharePlanSheet, ReportSheet } from './Safety.jsx';
 import { fmtFull, fmtWhen, fmtDL, price, rupees, depositPaise, setTitle, share, tierName, plural, tiersSummary, safeMapsLink, statusLabel } from '../util.js';
-import { shareCard } from '../shareCard.js';
 
 export { ReportSheet };
 
@@ -139,8 +141,8 @@ export default function EventDetail({ previewEvent }) {
   const [yay, setYay] = useState(false);
   const [rated, setRated] = useState(false);
   const [explainX, setExplainX] = useState(() => { try { return localStorage.getItem(dismissedKey) === '1'; } catch { return false; } });
-  const token = sp.get('t');
-  const load = useCallback(() => { if (preview) return Promise.resolve(); return swr('/events/' + slug, token ? { t: token } : undefined, `ev_${slug}_${user?.id || 'anon'}`, (d) => { const ev = d.event || d; setE(ev); setTitle(ev.title, ev.description); }).catch((x) => { setErr((o) => o || x.message); }); }, [slug, user?.id, preview, token]);
+  const token = sp.get('t'); const inv = sp.get('inv'); const [trans, setTrans] = useState(null);
+  const load = useCallback(() => { if (preview) return Promise.resolve(); return swr('/events/' + slug, token || inv ? { t: token, inv } : undefined, `ev_${slug}_${user?.id || 'anon'}${inv ? '_i' : ''}`, (d) => { const ev = d.event || d; setE(ev); setTitle(ev.title, ev.description); }).catch((x) => { setErr((o) => o || x.message); }); }, [slug, user?.id, preview, token, inv]);
   useEffect(() => { if (preview) { setE(previewEvent); return; } setE(null); setErr(''); load(); }, [load, preview, previewEvent]);
   const deepConfirm = sp.get('confirm') === '1';
   useEffect(() => { if (deepConfirm && e && e.myRegistration && ['maybe', 'waitlist'].includes(e.myRegistration.state) && ['published', 'confirmed'].includes(e.status)) setSheet('confirm'); }, [deepConfirm, e?.id, e?.myRegistration?.state]);
@@ -182,8 +184,8 @@ export default function EventDetail({ previewEvent }) {
     } catch (x) { showToast(x.code === 'GENDER_NOT_VERIFIED' ? t('gender_not_verified') : x.message, true); }
     setBusy(false);
   };
-  const maybe = () => act(() => post(`/events/${e.id}/interest`, { state: 'maybe' }));
-  const sure = () => act(() => (st === 'maybe' || st === 'waitlist' ? post(`/events/${e.id}/confirm`) : post(`/events/${e.id}/interest`, { state: 'sure' })));
+  const maybe = () => act(() => post(`/events/${e.id}/interest`, { state: 'maybe', ...(inv ? { invite_token: inv } : {}) }));
+  const sure = () => act(() => (st === 'maybe' || st === 'waitlist' ? post(`/events/${e.id}/confirm`) : post(`/events/${e.id}/interest`, { state: 'sure', ...(inv ? { invite_token: inv } : {}) })));
   const joinWaitlist = () => act(async () => { if (!st) await post(`/events/${e.id}/interest`, { state: 'maybe' }); return post(`/events/${e.id}/confirm`); });
   const cancel = async (msg) => { if (preview) return; if (!confirm(msg || t('cancel_spot_q'))) return; setBusy(true); try { const d = await post(`/events/${e.id}/cancel`); showToast(d.message || t('cancelled_toast')); await load(); } catch (x) { showToast(x.message, true); } setBusy(false); };
   const afterPay = async () => { setPay(null); setYay(true); refreshNotifs(); await load(); };
@@ -226,7 +228,7 @@ export default function EventDetail({ previewEvent }) {
   else { info = moneyInfo; cta = <><button className="btn" disabled={busy} onClick={maybe}>{t('maybe')}</button><button className="btn primary cta-wide" disabled={busy} onClick={sure}>{sureLabel}</button></>; }
 
   const showExplain = !preview && !st && !explainX && joinable && !blockedWomen && !needVerify && !isHost && e.join_mode !== 'approval';
-  const doShareCard = async () => { const r = await shareCard(e, location.origin + '/e/' + (e.slug || e.id)); if (r === 'link') window.open(share(e), '_blank', 'noreferrer'); };
+  const guest = e.invite; const invOk = guest?.valid && guest?.can_join !== false && !st;
   const hs = e.host_summary;
   const ctaBar = <div className={preview ? 'cta-static' : 'cta solo'}><div className="info small">{info}</div>{cta && <div className="crow">{cta}</div>}</div>;
 
@@ -243,11 +245,15 @@ export default function EventDetail({ previewEvent }) {
             <div className="small" style={{ margin: '2px 0 0' }}><b>{fmtWhen(e.starts_at)}</b> · {e.venue_name || e.area}, {e.area}</div>
             <div className="row wrap" style={{ margin: '6px 0 0', gap: 6 }}><Pills e={e} skipWomen />{women && <span className="tag women">{t('women_only')}</span>}{(e.vibe_tags || []).filter((v) => v !== 'women-only' && v !== '18+').slice(0, 3).map((v) => <span className="tag" key={v}>{v}</span>)}{e.age_min >= 18 && <span className="tag">{e.age_min}+</span>}{e.status_label && !['Cancelled', 'Full'].includes(e.status_label) && <span className="tag" aria-label={t('status_label_aria')}>{statusLabel(e, t)}</span>}</div>
           </div>
+          {invOk && <div className="banner ok" role="status"><b>{t('inv_landing', { name: guest.inviter_first_name || t('a_friend') })}</b> {t('inv_landing_note')}</div>}
+          {guest && !guest.valid && inv && !st && <div className="banner info small" role="status">{t('inv_invalid')}</div>}
+          {e.early_access_until && !over && <div className="banner info small" role="status"><span className="tag haldi" style={{ marginRight: 6 }}>{t('early_look')}</span>{t('early_look_note')}</div>}
           {showDecide && <DecideCard deadline={deadline} needed={need} to={null} />}
           {showDecide && <button className="btn primary block" onClick={() => setSheet('confirm')}>{t('confirm_now')}</button>}
           <div className="card pad">
             <Progress p={p} hero />
-            {status === 'published' && need > 0 && <p className="small" style={{ margin: '4px 0 0' }}>{t('need_n_dost', { sure: p.sure, need })} {!preview && <a className="lnk" href={share(e)} target="_blank" rel="noreferrer">{t('invite_friend')}</a>}</p>}
+            {e.came_with_friend_count > 0 && <p className="small" style={{ margin: '2px 0 0' }}>{t('came_with_friend', { n: e.came_with_friend_count })}</p>}
+            {status === 'published' && need > 0 && <p className="small" style={{ margin: '4px 0 0' }}>{t('need_n_dost', { sure: p.sure, need })} {!preview && <button className="lnk" style={{ border: 0, background: 'none', font: 'inherit', fontWeight: 600, minHeight: 44 }} onClick={() => setSheet('invite')}>{t('invite_friend')}</button>}</p>}
             {status === 'published' && need > 0 && deadline && !windowOpen && <p className="small muted" style={{ margin: '2px 0 0' }}>{t('need_more_by', { n: need, by: ` ${t('by')} ${fmtDL(deadline)}` })}, {t('else_refund')}</p>}
             {banner && <div className={'banner ' + banner[0]} style={{ marginTop: 8 }}>{banner[1]}</div>}
             {extBanner}
@@ -266,7 +272,7 @@ export default function EventDetail({ previewEvent }) {
           </div>
           <div className="fact"><b>{t('meeting_point')}</b>{e.meeting_point && !e.meeting_point_locked ? <>{e.meeting_point} {safeMapsLink(e.maps_link) && <a className="lnk" href={safeMapsLink(e.maps_link)} target="_blank" rel="noopener noreferrer">{t('open_maps')}</a>}</> : <span className="muted">{t('meeting_locked', { area: e.area })}</span>}{!(e.meeting_point && !e.meeting_point_locked) && <div className="tiny muted" style={{ marginTop: 2 }}>{t('approx_loc')}</div>}</div>
           {e.sessions?.length > 1 && <section><h2>{t('sessions')}</h2><div className="stack-s">{e.sessions.map((s, i) => <div key={i} className="fact"><b>{s.label || `${t('session')} ${i + 1}`}</b>{fmtFull(s.starts_at)}</div>)}</div></section>}
-          {e.description && <section><h2>{t('about')}</h2><p style={{ whiteSpace: 'pre-line' }}>{e.description}</p></section>}
+          {e.description && <section><h2>{t('about')}</h2><p style={{ whiteSpace: 'pre-line' }}>{trans?.description || e.description}</p>{!preview && <Translate e={e} onText={setTrans} />}</section>}
           {e.itinerary?.length > 0 && <section><h2>{t('plan_for_day')}</h2><div className="tl">{e.itinerary.map((s, i) => <div key={i}><b>{s.time}</b> <span>{s.text}</span></div>)}</div></section>}
           {([].concat(e.inclusions || [], e.exclusions || [], e.what_to_bring || [], e.rain_plan || []).length > 0) && <section className="stack-s"><h2>{t('good_to_know')}</h2>
             {e.inclusions?.length > 0 && <p className="small"><b>{t('included')}:</b> {[].concat(e.inclusions).join(', ')}</p>}
@@ -276,14 +282,17 @@ export default function EventDetail({ previewEvent }) {
           <section><h2>{t('whos_going')}</h2>
             <GenderBar split={e.gender_split} roster={e.roster} />
             <div style={{ marginTop: 10 }}>{e.roster?.length ? <Avatars roster={e.roster} /> : status === 'cancelled' ? null : over ? <p className="muted small">{t('no_public_roster')}</p> : <p className="muted small">{t('be_first')}</p>}</div>
-            {e.roster?.length > 0 && <p className="tiny muted">{t('roster_note')}</p>}</section>
+            {e.roster?.length > 0 && <p className="tiny muted">{t('roster_note')}</p>}<FamiliarLine e={e} /></section>
           {hs && (preview ? <div className="listitem"><HostRow hs={hs} women={women} t={t} /></div> : <Link to={`/h/${hs.handle}`} className="listitem"><HostRow hs={hs} women={women} t={t} /><I.back style={{ transform: 'rotate(180deg)' }} /></Link>)}
+          {!preview && <HoldSpot e={e} />}
+          {!preview && <ThanksRow e={e} />}
           {reg?.qr_token && st === 'sure' && !checkedIn && !over && <div className="card pad" style={{ textAlign: 'center' }}><h3>{t('checkin_pass')}</h3><div style={{ margin: '8px 0' }}><QrCode text={reg.qr_token} /></div><div className="small muted">{t('pass_note')} <code>{reg.qr_token}</code></div></div>}
           {checkedIn && st !== 'attended' && <div className="banner ok">{t('checked_in')}{reg?.deposit_refunded_paise ? `. ${t('deposit_refunded', { amt: rupees(reg.deposit_refunded_paise) })}` : '.'}</div>}
           {!over && <div className="banner"><b>{t('refunds')}</b><ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{refundLines(e).map((l, i) => <li key={i}>{l}</li>)}</ul>{dep > 0 && <p className="small" style={{ margin: '6px 0 0' }}>{t('deposit_rule', { amt: rupees(dep) })}</p>}{reg?.cancel_preview && (reg.cancel_preview.refund_paise > 0 || dep > 0) && <p className="small" style={{ margin: '6px 0 0' }}><b>{t('if_cancel_now', { amt: rupees(reg.cancel_preview.refund_paise) })}</b></p>}</div>}
           {!over && !preview && <div className="row wrap" style={{ gap: 8 }}>
-            <button className="btn sm" onClick={doShareCard}><I.share size={18} />WhatsApp</button>
-            {joinable && <a className="btn sm" href={share({ ...e, title: e.title + ' (bring a friend!)' })} target="_blank" rel="noreferrer">{t('bring_friend')}</a>}
+            <button className="btn sm" onClick={() => setSheet('invite')}><I.share size={18} />WhatsApp</button>
+            {joinable && st === 'sure' && <button className="btn sm" onClick={() => setSheet('invite')}>{t('bring_one')}</button>}
+            {st === 'sure' && <button className="btn sm" onClick={() => setSheet('ticket')}>{t('your_ticket')}</button>}
             {(st === 'sure' || st === 'attended' || isHost) && <button className="btn sm teal" onClick={() => setSheet('shareplan')}><I.shield size={18} />{t('share_my_plan')}</button>}
           </div>}
           {!preview && <div className="row wrap between" style={{ gap: 8 }}>
@@ -300,7 +309,9 @@ export default function EventDetail({ previewEvent }) {
       {sheet === 'meet' && <MeetAgainSheet e={e} onClose={() => setSheet('')} />}
       {sheet === 'report' && <ReportSheet type="event" id={e.id} onClose={() => setSheet('')} />}
       {sheet === 'shareplan' && <SharePlanSheet eventId={e.id} onClose={() => setSheet('')} />}
-      {yay && <PakkaOverlay onDone={() => setYay(false)} />}
+      {sheet === 'invite' && <InviteSheet e={e} canBring={st === 'sure' && joinable && !isHost} onClose={() => setSheet('')} />}
+      {sheet === 'ticket' && <TicketSheet e={e} onClose={() => setSheet('')} />}
+      {yay && <PakkaOverlay e={e} onDone={() => setYay(false)} onTicket={() => { setYay(false); setSheet('ticket'); }} />}
     </>
   );
 }
@@ -308,19 +319,22 @@ export default function EventDetail({ previewEvent }) {
 function HostRow({ hs, women, t }) {
   return <>
     <div className="ic" style={{ background: 'var(--haldi)', color: '#1F1A17', fontFamily: 'var(--fd)', fontWeight: 800 }} aria-hidden="true">{(hs.display_name || '?')[0]}</div>
-    <div className="grow"><b>{hs.display_name}</b> {hs.verified && <span className="tag ok"><I.tick size={12} />{t('verified')}</span>} {women && <span className="tag women">{t('women_only_host')}</span>}<div className="small muted">{t('host')}{hs.tier ? ` · ${tierName(hs.tier)}` : ''}{hs.events_hosted != null ? ` · ${plural(hs.events_hosted, 'plan')} ${t('hosted')}` : ''}{hs.avg_rating ? ` · ★ ${hs.avg_rating}` : ''}</div></div></>;
+    <div className="grow"><b>{hs.display_name}</b> {hs.verified && <span className="tag ok"><I.tick size={12} />{t('verified')}</span>} {women && <span className="tag women">{t('women_only_host')}</span>}<div className="small muted">{t('host')}{hs.tier ? ` · ${tierName(hs.tier)}` : ''}{hs.events_hosted != null ? ` · ${plural(hs.events_hosted, 'plan')} ${t('hosted')}` : ''}{hs.avg_rating ? ` · ★ ${hs.avg_rating}` : ''}</div><div style={{ marginTop: 4 }}><Reliability r={hs.reliability} verified={hs.verified} /></div></div></>;
 }
 
-function PakkaOverlay({ onDone }) {
+function PakkaOverlay({ e, onDone, onTicket }) {
   const { t } = useApp();
   const [fill, setFill] = useState(0);
-  useEffect(() => { const a = setTimeout(() => setFill(1), 60); const b = setTimeout(onDone, 2200); return () => { clearTimeout(a); clearTimeout(b); }; }, []);
+  const p = e?.progress || {}; const sure = p.sure || 0; const min = p.min || e?.min_seats || 0;
+  useEffect(() => { const a = setTimeout(() => setFill(1), 60); return () => clearTimeout(a); }, []);
   return (
     <>
       <Confetti />
       <div className="scrim" style={{ background: 'rgba(31,26,23,.35)' }} onClick={onDone} aria-hidden="true" />
-      <div className="card pad pakka" role="status" style={{ position: 'fixed', left: '50%', top: '38%', transform: 'translate(-50%,-50%)', zIndex: 96, padding: '16px 22px' }}>
-        <Chai fill={fill} /><div><div style={{ fontFamily: 'var(--fd)', fontSize: 30, fontWeight: 800, lineHeight: 1 }}>{t('pakka')}</div><div className="small">{t('aap_in')}</div></div>
+      <div className="card pad pakka pakka-big" role="dialog" aria-label={t('pakka')} style={{ position: 'fixed', left: '50%', top: '40%', transform: 'translate(-50%,-50%)', zIndex: 96, padding: '16px 22px' }}>
+        <div className="row"><Chai fill={fill} /><div><div style={{ fontFamily: 'var(--fd)', fontSize: 30, fontWeight: 800, lineHeight: 1 }}>{t('pakka')}</div><div className="small">{t('aap_in')}</div></div></div>
+        {min > 0 && <div style={{ width: '100%' }}><Progress p={{ ...p, maybe: 0 }} compact stamp noText /><div className="small"><b>{t('x_of_y_in', { x: sure, y: min })}</b></div></div>}
+        <div className="row" style={{ width: '100%' }}><button className="btn primary grow" onClick={onTicket}>{t('share_ticket')}</button><button className="btn grow" onClick={onDone}>{t('done')}</button></div>
       </div>
     </>
   );
