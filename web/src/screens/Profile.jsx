@@ -53,10 +53,16 @@ function GenderVerify() {
 
 function FamiliarPrefs() {
   const { user, patchMe, showToast, t } = useApp(); const pr = user?.prefs || {};
-  const set = async (k, v) => { try { await patchMe({ prefs: { ...pr, [k]: v } }); showToast(t('saved')); } catch (e) { showToast(e.message, true); } };
+  // Send only the one changed key (the server whitelists known pref keys and merges); never echo stored prefs back.
+  const set = async (k, v) => { try { await patchMe({ prefs: { [k]: v } }); showToast(t('saved')); } catch (e) { showToast(e.message, true); } };
   return <section className="card pad stack-s"><h3>{t('fam_prefs_h')}</h3>
     <Toggle checked={!!pr.hide_familiar} onChange={(v) => set('hide_familiar', v)} label={t('fam_hide')}><span><b>{t('fam_hide')}</b><span className="hint" style={{ display: 'block' }}>{t('fam_hide_note')}</span></span></Toggle>
     <Toggle checked={!!pr.show_familiar_women_only} onChange={(v) => set('show_familiar_women_only', v)} label={t('fam_women')}><span><b>{t('fam_women')}</b><span className="hint" style={{ display: 'block' }}>{t('fam_women_note')}</span></span></Toggle></section>;
+}
+function ThanksPref() {
+  const { user, patchMe, showToast, t } = useApp(); const pr = user?.prefs || {};
+  const set = async (v) => { try { await patchMe({ prefs: { accept_thanks: v } }); showToast(t('saved')); } catch (e) { showToast(e.message, true); } };
+  return <section className="card pad stack-s"><h3>{t('thx_prefs_h')}</h3><Toggle checked={pr.accept_thanks !== false} onChange={set} label={t('accept_thanks')}><span><b>{t('accept_thanks')}</b><span className="hint" style={{ display: 'block' }}>{t('accept_thanks_note')}</span></span></Toggle></section>;
 }
 
 export default function Profile() {
@@ -83,6 +89,7 @@ export default function Profile() {
         {user && <TrustedContacts />}
         <section className="card pad stack-s"><h3>{t('emergency')}</h3><p className="small muted">{t('sos_help')}</p><button className="btn danger block" onClick={() => openSOS(null)}>{t('open_sos')}</button></section>
         {user && <FamiliarPrefs />}
+        {user && <ThanksPref />}
         <section className="card pad stack-s"><h3>{t('r5_explore_h')}</h3><Link className="btn block" to="/requests">{t('rq_board')}</Link><Link className="btn block" to="/communities">{t('comm_title')}</Link></section>
         <Languages />
         <section className="card pad stack-s"><h3 id="theme-h">{t('theme')}</h3>

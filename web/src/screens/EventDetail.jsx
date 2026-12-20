@@ -247,9 +247,9 @@ export default function EventDetail({ previewEvent }) {
             <div className="row wrap" style={{ margin: '6px 0 0', gap: 6 }}><Pills e={e} skipWomen />{women && <span className="tag women">{t('women_only')}</span>}{(e.vibe_tags || []).filter((v) => v !== 'women-only' && v !== '18+').slice(0, 3).map((v) => <span className="tag" key={v}>{v}</span>)}{e.age_min >= 18 && <span className="tag">{e.age_min}+</span>}{e.status_label && !['Cancelled', 'Full'].includes(e.status_label) && <span className="tag" aria-label={t('status_label_aria')}>{statusLabel(e, t)}</span>}</div>
           </div>
           {invOk && <div className="banner ok" role="status"><b>{t('inv_landing', { name: guest.inviter_first_name || t('a_friend') })}</b> {t('inv_landing_note')}</div>}
-          {guest && !guest.valid && inv && !st && <div className="banner info small" role="status">{t('inv_invalid')}</div>}
+          {guest && !guest.valid && inv && !st && <div className="banner info small" role="status">{guest.reason === 'INVITE_EXPIRED' ? t('inv_expired') : t('inv_invalid')}</div>}
           {e.early_access_until && !over && <div className="banner info small" role="status"><span className="tag haldi" style={{ marginRight: 6 }}>{t('early_look')}</span>{t('early_look_note')}</div>}
-          {e.priority_until && new Date(e.priority_until) > new Date() && !over && <div className="banner info small" role="status">{t('prio_note', { when: fmtWhen(e.priority_until) })}</div>}
+          {e.priority_until && !e.in_priority && !isHost && new Date(e.priority_until) > new Date() && !over && <div className="banner info small" role="status">{t('prio_note', { when: fmtWhen(e.priority_until) })}</div>}
           {showDecide && <DecideCard deadline={deadline} needed={need} to={null} />}
           {showDecide && <button className="btn primary block" onClick={() => setSheet('confirm')}>{t('confirm_now')}</button>}
           <div className="card pad">

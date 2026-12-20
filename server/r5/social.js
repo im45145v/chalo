@@ -123,7 +123,14 @@ export function restoreAlbumPhoto(ctx, admin, id) {
   L.notify(ctx, p.user_id, 'album_photo_restored', 'Photo restored', 'Your album photo was reviewed and is visible again.', p.event_id, { photo_id: id });
   return { ok: true, hidden: false };
 }
-export const adminAlbumReports = (ctx) => ({ photos: ctx.all(`SELECT p.id, p.event_id, p.hidden, p.appealed, p.url, p.created_at, (SELECT COUNT(*) FROM album_reports r WHERE r.photo_id=p.id) reports FROM album_photos p WHERE p.id IN (SELECT photo_id FROM album_reports) OR p.appealed=1 ORDER BY p.appealed DESC, p.created_at DESC LIMIT 200`) });
+export function hideAlbumPhoto(ctx, admin, id) {
+  const p = ctx.get('SELECT * FROM album_photos WHERE id=?', id);
+  if (!p) throw err(404, 'NOT_FOUND', 'Photo not found');
+  ctx.run('UPDATE album_photos SET hidden=1 WHERE id=?', id);
+  L.audit(ctx, admin.id, 'album.hide', 'album_photo', id, null);
+  return { ok: true, hidden: true };
+}
+export const adminAlbumReports = (ctx) => ({ photos: ctx.all(`SELECT p.id, p.event_id, p.hidden, p.appealed, p.url, p.created_at, (SELECT COUNT(*) FROM album_reports r WHERE r.photo_id=p.id) reports FROM album_photos p WHERE p.id IN (SELECT photo_id FROM album_reports) OR p.appealed=1 ORDER BY p.appealed DESC, p.created_at DESC LIMIT 200`).map((p) => ({ ...p, actions: [p.hidden ? 'restore' : 'hide'] })) });
 
 // ---------- followers / same-again
 export function followersSummary(ctx, host) {

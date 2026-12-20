@@ -5,7 +5,7 @@ import { useApp } from '../ctx.jsx';
 import { get, post, patch, del, upload, arr } from '../api.js';
 import { I } from '../icons.jsx';
 import { Skeleton, Empty, Sheet, EventCard, Cover, photoUrl } from '../components.jsx';
-import { shrink } from '../screens/PhotoUploader.jsx';
+import { shrink, checkImageFile, MAX_PHOTO_MB } from '../screens/PhotoUploader.jsx';
 import { ReportSheet } from '../screens/Safety.jsx';
 import { CATS, CITIES, fmtWhen, fmtDL, setTitle, plural } from '../util.js';
 import { safeGet, waLink, copyText } from './lib.js';
@@ -47,7 +47,7 @@ export function AskSheet({ onClose, onDone, endpoint = '/requests', seed }) {
   );
 }
 
-export function RequestCard({ r, onChanged, host, onFulfil }) {
+export function RequestCard({ r, onChanged, host, onFulfil, locked }) {
   const { t, showToast, requireLogin } = useApp();
   const [busy, setBusy] = useState(false); const [rep, setRep] = useState(false);
   const toggle = async () => { if (!(await requireLogin())) return; setBusy(true); try { r.i_plusone ? await del(`/requests/${r.id}/plusone`) : await post(`/requests/${r.id}/plusone`); await onChanged(); } catch (e) { showToast(e.message, true); } setBusy(false); };
@@ -62,7 +62,8 @@ export function RequestCard({ r, onChanged, host, onFulfil }) {
         {r.demo && <span className="tag warn">DEMO</span>}
       </div>
       {r.status === 'fulfilled' && r.fulfilled_event ? <Link className="btn teal block" style={{ marginTop: 8 }} to={`/e/${r.fulfilled_event.slug}`}>{t('rq_now_plan', { title: r.fulfilled_event.title })}</Link>
-        : host ? <button className="btn primary block" style={{ marginTop: 8 }} onClick={() => onFulfil(r)}>{t('rq_fulfil')}</button>
+        : r.status === 'fulfilled' ? <div className="banner info small" role="status" style={{ marginTop: 8 }}>{t('rq_in_progress')}</div>
+        : host ? <button className={'btn block' + (locked ? '' : ' primary')} style={{ marginTop: 8 }} onClick={() => onFulfil(r)}>{locked ? <><I.shield size={16} /> {t('rq_get_verified')}</> : t('rq_fulfil')}</button>
         : <div className="row" style={{ marginTop: 8 }}><button className={'btn grow' + (r.i_plusone ? '' : ' primary')} aria-pressed={!!r.i_plusone} disabled={busy} onClick={toggle}>{r.i_plusone ? (r.mine ? t('rq_withdraw') : t('rq_withdraw_plus')) : t('rq_me_too')}</button>{!r.mine && <button className="btn sm" onClick={() => setRep(true)} aria-label={t('report_plan')}><I.flag size={16} /></button>}</div>}
       {r.expires_at && r.status === 'open' && <div className="tiny muted" style={{ marginTop: 6 }}>{t('rq_open_until', { date: fmtDL(r.expires_at).split(',')[0] })}</div>}
       {rep && <RequestReport id={r.id} onClose={() => setRep(false)} />}
@@ -218,23 +219,35 @@ export function ThanksSummary() {
 
 /* ---------- Plan memories (Plans > Past) ---------- */
 function Album({ id, onClose }) {
-  const { t, showToast, user } = useApp(); const [d, setD] = useState(null); const [busy, setBusy] = useState(false); const [rep, setRep] = useState(null);
+  const { t, showToast } = useApp(); const [d, setD] = useState(null); const [busy, setBusy] = useState(false); const [rep, setRep] = useState(null); const [msg, setMsg] = useState('');
   const load = useCallback(() => get(`/events/${id}/album`).then(setD).catch((e) => setD({ error: e.message, photos: [] })), [id]);
   useEffect(() => { load(); }, [load]);
-  const photos = d?.photos || [];
-  const mine = photos.filter((p) => p.mine).length;
+  const photos = d?.photos || []; const hidden = d?.my_hidden || [];
+  const mine = d?.my_count ?? (photos.filter((p) => p.mine).length + hidden.length);
   const add = async (ev) => {
     const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return;
-    setBusy(true); try { const b = await shrink(f); await upload(`/events/${id}/album`, b.blob || b); showToast(t('album_added')); await load(); } catch (e) { showToast(e.code === 'ALBUM_LIMIT' || e.status === 429 || e.status === 409 ? t('album_limit') : e.message, true); }
+    setMsg(''); const bad = checkImageFile(f, t); if (bad) return setMsg(bad);
+    setBusy(true);
+    try {
+      let b; try { b = await shrink(f); } catch (x) { if (x.code === 'TOO_BIG_AFTER') throw Object.assign(new Error(t('err_img_big', { mb: x.mb, max: MAX_PHOTO_MB })), { local: true }); throw Object.assign(new Error(t('err_bad_image')), { local: true }); }
+      await upload(`/events/${id}/album`, b.blob || b); showToast(t('album_added')); await load();
+    } catch (e) { const m = e.code === 'ALBUM_LIMIT' || e.status === 429 || e.status === 409 ? t('album_limit') : e.message; setMsg(m); showToast(m, true); }
     setBusy(false);
   };
   const rm = async (p) => { try { await del(`/album/photos/${p.id}`); load(); } catch (e) { showToast(e.message, true); } };
+  const appeal = async (p) => { try { await post(`/album/photos/${p.id}/appeal`); showToast(t('album_appeal_done')); load(); } catch (e) { showToast(e.message, true); if (e.code === 'NOT_HIDDEN') load(); } };
   return (
     <Sheet title={t('album_h')} onClose={onClose}>
       <p className="small muted">{t('album_note')}</p>
       {d?.error && <div className="banner warn small">{d.error}</div>}
-      {!d ? <Skeleton n={1} h={100} /> : photos.length === 0 ? <p className="small muted">{t('album_empty')}</p> : <div className="album">{photos.map((p) => <figure key={p.id}><img src={photoUrl(p.url)} alt={t('album_photo')} loading="lazy" />{p.mine ? <button className="btn sm" onClick={() => rm(p)}>{t('remove')}</button> : <button className="btn sm" onClick={() => setRep(p)} aria-label={t('report_plan')}><I.flag size={14} /></button>}</figure>)}</div>}
-      <label className={'btn primary block' + (busy || mine >= 3 ? ' busy' : '')} style={{ marginTop: 12, opacity: mine >= 3 ? .5 : 1 }}>{busy ? t('uploading') : mine >= 3 ? t('album_full') : t('album_add')}<input type="file" accept="image/*" hidden disabled={busy || mine >= 3} onChange={add} /></label>
+      {msg && <div className="banner bad small" role="alert" style={{ marginBottom: 8 }}>{msg}</div>}
+      {!d ? <Skeleton n={1} h={100} /> : photos.length === 0 && hidden.length === 0 ? <p className="small muted">{t('album_empty')}</p> : <div className="album">
+        {photos.map((p) => <figure key={p.id}><img src={photoUrl(p.url)} alt={t('album_photo')} loading="lazy" />{p.mine ? <button className="btn sm" onClick={() => rm(p)}>{t('remove')}</button> : <button className="btn sm" onClick={() => setRep(p)} aria-label={t('report_plan')}><I.flag size={14} /></button>}</figure>)}
+        {hidden.map((p) => <figure key={p.id} className="alb-hidden" aria-label={t('album_hidden_aria')}><div className="alb-ph" aria-hidden="true"><I.flag size={22} /></div><figcaption><b className="small">{t('album_hidden_h')}</b>{p.appealed ? <span className="tiny" role="status">{t('album_appealed')}</span> : <button className="btn sm" onClick={() => appeal(p)}>{t('album_appeal')}</button>}</figcaption></figure>)}
+      </div>}
+      {hidden.length > 0 && <p className="tiny muted" style={{ marginTop: 8 }}>{t('album_hidden_note')}</p>}
+      <label className={'btn primary block' + (busy || mine >= 3 ? ' busy' : '')} style={{ marginTop: 12, opacity: mine >= 3 ? .5 : 1 }}>{busy ? t('uploading') : mine >= 3 ? t('album_full') : t('album_add')}<input type="file" accept="image/jpeg,image/png,image/webp,image/*" hidden disabled={busy || mine >= 3} onChange={add} /></label>
+      <p className="tiny muted" style={{ marginTop: 6 }}>{t('album_formats', { mb: MAX_PHOTO_MB })}</p>
       {rep && <ReportSheet type="album_photo" id={rep.id} onClose={() => setRep(null)} />}
     </Sheet>
   );

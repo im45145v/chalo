@@ -55,6 +55,7 @@ export function mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, 
   r.get('/host/requests', h((req) => { hostRow(req); const out = REQ.listRequests(ctx, req.user, { ...req.query, status: req.query.status || 'open' }); return { ...out, requests: out.requests.map((x) => ({ ...x, demand: { plus_count: x.plus_count } })) }; }));
   r.post('/host/requests/:id/fulfil', h((req, res) => { const ho = hostRow(req); const out = REQ.fulfil(ctx, ho, req.user, req.params.id, req.body || {}); res.status(201); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings, request: out.request }; }));
   r.get('/admin/requests', h((req) => { needAdmin(req); return REQ.adminList(ctx, req.query.status); }));
+  r.post('/admin/requests/:id/restore', h((req) => { const a = needAdmin(req); const rq = ctx.get('SELECT * FROM plan_requests WHERE id=?', req.params.id); if (!rq) throw err(404, 'REQUEST_NOT_FOUND', 'Request not found'); ctx.run('UPDATE plan_requests SET hidden=0 WHERE id=?', rq.id); L.audit(ctx, a.id, 'request.restore', 'request', rq.id, null); return { ok: true, hidden: false }; }));
   r.post('/admin/requests/:id/hide', h((req) => { const a = needAdmin(req); const rq = ctx.get('SELECT * FROM plan_requests WHERE id=?', req.params.id); if (!rq) throw err(404, 'REQUEST_NOT_FOUND', 'Request not found');
     const hidden = req.body?.hidden !== false; ctx.run('UPDATE plan_requests SET hidden=? WHERE id=?', hidden ? 1 : 0, rq.id); L.audit(ctx, a.id, 'request.hide', 'request', rq.id, { hidden }); return { ok: true, hidden }; }));
 
@@ -137,5 +138,6 @@ export function mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, 
   r.post('/album/photos/:id/report', h((req) => SOC.reportAlbumPhoto(ctx, need(req), req.params.id, req.body?.reason)));
   r.post('/album/photos/:id/appeal', h((req) => SOC.appealAlbumPhoto(ctx, need(req), req.params.id)));
   r.post('/admin/album-photos/:id/restore', h((req) => SOC.restoreAlbumPhoto(ctx, needAdmin(req), req.params.id)));
+  r.post('/admin/album-photos/:id/hide', h((req) => SOC.hideAlbumPhoto(ctx, needAdmin(req), req.params.id)));
   r.get('/admin/album-reports', h((req) => { needAdmin(req); return SOC.adminAlbumReports(ctx); }));
 }

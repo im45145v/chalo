@@ -500,9 +500,10 @@ export function buildRouter(ctx) {
   // ---- safety
   r.post('/reports', h((req) => {
     const u = need(req), b = req.body || {};
-    if (!['message', 'user', 'event'].includes(b.target_type)) throw err(400, 'VALIDATION', 'target_type message|user|event');
+    if (!['message', 'user', 'event', 'room'].includes(b.target_type)) throw err(400, 'VALIDATION', 'target_type message|user|event|room');
+    if (typeof b.target_id !== 'string') throw err(400, 'VALIDATION', 'target_id must be text');
     if (!b.target_id || typeof b.reason !== 'string' || !b.reason.trim() || b.reason.length > 1000) throw err(400, 'VALIDATION', 'target_id and reason required');
-    const tbl = { message: 'messages', user: 'users', event: 'events' }[b.target_type];
+    const tbl = { message: 'messages', user: 'users', event: 'events', room: 'chat_rooms' }[b.target_type];
     if (!ctx.get(`SELECT 1 x FROM ${tbl} WHERE id=?`, b.target_id)) throw err(404, 'NOT_FOUND', 'Target not found');
     if (b.target_type === 'user' && b.target_id === u.id) throw err(400, 'SELF_REPORT', 'You cannot report yourself');
     if (b.target_type === 'message') {
@@ -510,6 +511,10 @@ export function buildRouter(ctx) {
       const mem = ctx.get('SELECT removed FROM chat_memberships WHERE room_id=? AND user_id=?', m.room_id, u.id);
       if (!mem || mem.removed) throw err(403, 'NOT_IN_ROOM', 'You can only report messages from chats you are in');
       if (m.user_id === u.id) throw err(400, 'SELF_REPORT', 'You cannot report your own message');
+    }
+    if (b.target_type === 'room') {
+      const mem = ctx.get('SELECT removed FROM chat_memberships WHERE room_id=? AND user_id=?', b.target_id, u.id);
+      if (!mem || mem.removed) throw err(403, 'NOT_IN_ROOM', 'You can only report chats you are in');
     }
     if (b.target_type === 'event') { const ev = ctx.get('SELECT host_id FROM events WHERE id=?', b.target_id); if (ev && L.isStaff(ctx, ctx.get('SELECT * FROM events WHERE id=?', b.target_id), u.id)) throw err(400, 'SELF_REPORT', 'You cannot report your own event'); }
     if (ctx.get('SELECT 1 x FROM reports WHERE reporter_id=? AND target_type=? AND target_id=? AND created_at>?', u.id, b.target_type, b.target_id, new Date(ctx.nowMs() - DAY).toISOString()))
@@ -529,6 +534,7 @@ export function buildRouter(ctx) {
       let target = null;
       if (x.target_type === 'message') { const m = ctx.get('SELECT * FROM messages WHERE id=?', x.target_id); const room = m && ctx.get('SELECT event_id FROM chat_rooms WHERE id=?', m.room_id); target = m && { body: m.body, user: S.publicUser(L.getUser(ctx, m.user_id)), event_id: room?.event_id }; }
       else if (x.target_type === 'user') target = S.publicUser(L.getUser(ctx, x.target_id));
+      else if (x.target_type === 'room') { const rm = ctx.get('SELECT * FROM chat_rooms WHERE id=?', x.target_id); target = rm && { room_id: rm.id, event_id: rm.event_id || null, crew_id: rm.crew_id || null, kind: rm.crew_id ? 'crew' : 'event' }; }
       else { const e = L.getEvent(ctx, x.target_id); target = e && { id: e.id, title: e.title, status: e.status, host_id: e.host_id }; }
       return { id: x.id, target_type: x.target_type, target_id: x.target_id, reason: x.reason, status: x.status, resolution: x.resolution, created_at: x.created_at, reporter: S.publicUser(L.getUser(ctx, x.reporter_id)), target };
     }) };

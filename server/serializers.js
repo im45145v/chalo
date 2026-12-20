@@ -97,7 +97,7 @@ export function eventCard(ctx, ev, viewer, geo) {
     lat: vc.lat, lng: vc.lng, starts_at: e.starts_at, ends_at: e.ends_at, price_paise: e.price_paise, deposit: depositView(ev), status: e.status,
     status_label: STATUS_LABELS[e.status] || e.status, vibe_tags: e.vibe_tags, join_mode: e.join_mode, gender_rule: e.gender_rule, require_verified_gender: !!e.require_verified_gender, difficulty: e.difficulty, first_timer_buddy: !!e.first_timer_buddy,
     progress: progress(ctx, ev), host: host && { id: host.id, handle: host.handle, display_name: host.display_name, verified: !!host.verified, tier: host.tier, reliability: hostReliability(ctx, host.id) },
-    ...cardExtras(ctx, ev, e),
+    ...cardExtras(ctx, ev, e, viewer, staffView),
     ...photoFields(e), location_source: e.location_source || null,
     demo: !!e.demo, my_state: reg && ['maybe', 'sure', 'waitlist', 'pending_approval', 'attended'].includes(reg.state) ? reg.state : null,
   };

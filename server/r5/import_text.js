@@ -117,6 +117,17 @@ export function parseAnnouncement(rawText, { nowMs = Date.now() } = {}) {
     if (cand) set('title', cand.replace(/^[^\p{L}\d]+/u, '').replace(/[!.:]+$/, '').slice(0, 120), 0.65);
   }
 
+  // ---- concise title: first sentence/line, no emojis/hashtags, <= 80 chars; remainder goes to the description
+  let titleRest = '';
+  if (draft.title) {
+    const clean = draft.title.replace(EMOJI, ' ').replace(/#[\p{L}\d_]+/gu, ' ').replace(/\s+/g, ' ').trim();
+    const m = /^(.+?[.!?])(\s+.*)?$/.exec(clean);
+    let t = m ? m[1].replace(/[.!?]+$/, '') : clean, rest = m && m[2] ? m[2].trim() : '';
+    if (t.length > 80) { const cut = t.slice(0, 80), sp = cut.lastIndexOf(' '); t = (sp > 40 ? cut.slice(0, sp) : cut).replace(/[\s,;:\-–]+$/, ''); rest = (clean.slice(t.length)).trim(); }
+    titleRest = rest;
+    if (t.length >= 3) draft.title = t;
+  }
+
   // ---- date
   const dateRes = [];
   let m;
@@ -212,7 +223,8 @@ export function parseAnnouncement(rawText, { nowMs = Date.now() } = {}) {
   if (/\b(introvert|solo friendly|come alone|solo travell?ers)\b/i.test(flat)) vibes.push('introvert-friendly');
   if (vibes.length) set('vibe_tags', [...new Set(vibes)], 0.75);
   const prose = body.filter((l) => l !== draft.title && !/^(title|event|date|time|venue|location|meeting|price|fee|cost|seats|when|where|note)\b\s*[:\-–]/i.test(l) && l.length > 25 && !itinRe.test(l)).slice(0, 4).join(' ');
-  if (prose) set('description', prose.slice(0, 600), 0.5);
+  const descAll = [titleRest, prose].filter(Boolean).join(' ');
+  if (descAll) set('description', descAll.slice(0, 600), 0.5);
 
   // ---- finish
   const missing = ['title', 'category', 'city_id', 'starts_at', 'ends_at', 'area', 'meeting_point', 'price_paise', 'min_seats', 'max_seats'].filter((k) => draft[k] === undefined || draft[k] === null);

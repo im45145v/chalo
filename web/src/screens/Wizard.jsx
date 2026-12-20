@@ -7,19 +7,20 @@ import { Cover, Money, photoUrl } from '../components.jsx';
 import EventDetail from './EventDetail.jsx';
 import PhotoUploader, { initPhotos } from './PhotoUploader.jsx';
 import { SmartPaste, LintNudges, SeriesOptions } from '../r5/HostTools.jsx';
+import { CharCount } from '../r5/Small.jsx';
 import { CATS, VIBES, CITIES, localInputToIso, isoToLocalInput, rupees, setTitle, fmtWhen, fmtDL, plural, tiersSummary, tiersProblem, haversine, lsGet, lsSet } from '../util.js';
 
 const hexPair = (g) => { const m = String(g).match(/#[0-9a-fA-F]{6}(?![0-9a-fA-F])/g) || []; return m.length >= 2 ? [m[0], m[1]] : ['#FF5A1F', '#FFC21A']; };
 const GRADS = ['linear-gradient(135deg,#FF5A1F,#FFC21A)', 'linear-gradient(135deg,#0E8F8A,#8FD6D2)', 'linear-gradient(135deg,#F2548B,#FFC21A)', 'linear-gradient(135deg,#2F9E5B,#FFE08A)', 'linear-gradient(135deg,#8B5CF6,#F2548B)', 'linear-gradient(135deg,#1E7BD8,#8FD6D2)'];
 const EMOJI = ['⛰️', '🏺', '🍛', '🛠️', '🎲', '🎤', '🏃', '🌅', '☕', '🎨', '🚴', '🧘'];
 const addH = (iso, h) => new Date(new Date(iso).getTime() + h * 3600e3).toISOString();
-const DRAFT = 'chalo_wiz_draft';
+const DRAFT = 'chalo_wiz_draft'; const DESC_MAX = 4000;
 const BOX = { blr: { min_lat: 12.7, max_lat: 13.25, min_lng: 77.35, max_lng: 77.85 }, hyd: { min_lat: 17.2, max_lat: 17.65, min_lng: 78.2, max_lng: 78.75 } };
 
-function Fld({ l, children, hint, err, hl }) {
+function Fld({ l, children, hint, err, hl, cc }) {
   const id = useId();
   const kid = children && children.type && (children.type === 'input' || children.type === 'select' || children.type === 'textarea') ? { ...children, props: { ...children.props, id, 'aria-describedby': hint || err ? id + 'h' : undefined, 'aria-invalid': err ? true : undefined } } : children;
-  return <div className={'field' + (hl ? ' hl' : '')}><label className="f" htmlFor={id}>{l}{hl && <span className="hl-tag"> · pasted</span>}</label>{kid}{err ? <div id={id + 'h'} className="err-inline" role="alert">{err}</div> : hint && <div id={id + 'h'} className="hint">{hint}</div>}</div>;
+  return <div className={'field' + (hl ? ' hl' : '')}><label className="f" htmlFor={id}>{l}{hl && <span className="hl-tag"> · pasted</span>}</label>{kid}{cc}{err ? <div id={id + 'h'} className="err-inline" role="alert">{err}</div> : hint && <div id={id + 'h'} className="hint">{hint}</div>}</div>;
 }
 
 const MISS = { meeting_point: 'Exact meeting point', venue_name: 'Venue name', description: 'Description', title: 'Title', starts_at: 'Start time', photos: 'At least one photo', lat: 'Location', coordinates: 'Location', decision_deadline: 'Decision deadline' };
@@ -54,8 +55,9 @@ export default function Wizard() {
   const nav = useNavigate(); const { id } = useParams();
   const { requireLogin, showToast, loc, t } = useApp();
   const cityId = loc.city; const city = CITIES[cityId];
-  const [hl, setHl] = useState(() => new Set()); const [series, setSeries] = useState({ freq: 'none', count: 4, auto: false });
+  const [hl, setHl] = useState(() => new Set()); const [tooLong, setTooLong] = useState(false); const [series, setSeries] = useState({ freq: 'none', count: 4, auto: false });
   const [s, setS] = useState(0); const [busy, setBusy] = useState(false);
+  const reqDraft = !!id && (() => { try { return !!localStorage.getItem('chalo_reqdraft_' + id); } catch { return false; } })();
   const [f, setF] = useState(() => blank(cityId));
   const [photos, setPhotos] = useState([]); const [cover, setCover] = useState(0);
   const [bbox, setBbox] = useState(BOX[cityId] || BOX.blr);
@@ -121,7 +123,7 @@ export default function Wizard() {
   const save = async () => {
     if (!(await requireLogin())) return null; setBusy(true);
     try { const body = payload(); const d = savedId ? await patch('/host/events/' + savedId, body) : await post('/host/events', body); const e = d.event || d; setSavedId(e.id); setBusy(false); const mw = (d.warnings || []).find((w) => w.code === 'CONTACT_MASKED'); if (mw) showToast(t('contact_masked_warn')); return e; }
-    catch (e) { showToast(e.code === 'LOCATION_OUT_OF_CITY' ? t('pin_outside', { city: city.name }) : e.message, true); setBusy(false); return null; }
+    catch (e) { if (e.status === 413) { setTooLong(true); setS(0); } showToast(e.code === 'LOCATION_OUT_OF_CITY' ? t('pin_outside', { city: city.name }) : e.message, true); setBusy(false); return null; }
   };
   const toPreview = async () => {
     const e = await save(); if (!e) return; setPrev(null); setPrevErr(''); setS(6);
@@ -129,8 +131,8 @@ export default function Wizard() {
   };
   const publish = async (pub) => {
     const e = savedId ? { id: savedId } : await save(); if (!e) return; setBusy(true);
-    try { if (pub) await post(`/host/events/${e.id}/publish`); localStorage.removeItem(DRAFT); showToast(pub ? t('published_toast') : t('draft_saved')); const slug = prev?.event?.slug; nav(pub ? `/e/${slug || e.id}` : '/host'); }
-    catch (x) { showToast(x.message, true); } setBusy(false);
+    try { if (pub) await post(`/host/events/${e.id}/publish`); localStorage.removeItem(DRAFT); try { localStorage.removeItem('chalo_reqdraft_' + e.id); } catch {} showToast(pub ? t('published_toast') : t('draft_saved')); const slug = prev?.event?.slug; nav(pub ? `/e/${slug || e.id}` : '/host'); }
+    catch (x) { if (x.status === 413) setTooLong(true); showToast(x.message, true); } setBusy(false);
   };
   const saveDraft = async () => { const e = await save(); if (!e) return; localStorage.removeItem(DRAFT); showToast(t('draft_saved')); nav('/host'); };
   const useGeo = () => {
@@ -140,7 +142,7 @@ export default function Wizard() {
   };
   const applyPaste = (r) => {
     const d = r.draft || {}; const h = new Set(); const o = {}; const set = (k, v) => { if (v !== undefined && v !== null && v !== '') { o[k] = v; h.add(k); } };
-    const ct = String(d.title || '').replace(/^[^\p{L}\p{N}]+/u, '').split(/[.!?\n]|\s[-–|]\s/)[0].trim().slice(0, 70).replace(/\s+\S*$/, (m, i, str) => (str.length > 70 ? '' : m)); set('title', ct); set('description', d.description); if (CATS[d.category]) set('category', d.category);
+    set('title', String(d.title || '').trim().slice(0, 90)); set('description', typeof d.description === 'string' ? d.description.slice(0, DESC_MAX) : d.description); if (CATS[d.category]) set('category', d.category);
     if (d.area && city.areas.some((a) => a[0] === d.area)) set('area', d.area);
     set('venue_name', d.venue_name); set('meeting_point', d.meeting_point);
     if (d.starts_at) set('starts', isoToLocalInput(d.starts_at)); if (d.ends_at) set('ends', isoToLocalInput(d.ends_at));
@@ -150,7 +152,7 @@ export default function Wizard() {
   const createSeries = async () => {
     if (!(await requireLogin())) return; setBusy(true);
     try { const body = payload(); const d = await post('/host/series', { ...body, freq: series.freq, count: series.count, auto_confirm: series.auto }); localStorage.removeItem(DRAFT); showToast(t('series_created', { n: (d.events || []).length || series.count })); nav('/host'); }
-    catch (x) { showToast(x.message, true); } setBusy(false);
+    catch (x) { if (x.status === 413) setTooLong(true); showToast(x.message, true); } setBusy(false);
   };
   const toggleVibe = (v) => u('vibe_tags', f.vibe_tags.includes(v) ? f.vibe_tags.filter((x) => x !== v) : [...f.vibe_tags, v]);
   const preview = { title: f.title, cover: { emoji: f.emoji, gradient: hexPair(f.gradient), category: f.category }, cover_photo: donePhotos[cover]?.url };
@@ -180,9 +182,10 @@ export default function Wizard() {
         {restored && s === 0 && !id && <div className="banner info small dismissable" style={{ marginBottom: 12 }}>{t('draft_restored')} <button className="lnk" style={{ border: 0, background: 'none', font: 'inherit', fontWeight: 600 }} onClick={() => { localStorage.removeItem(DRAFT); setF(blank(cityId)); setPhotos([]); setCover(0); setRestored(false); }}>{t('start_over')}</button></div>}
         {s === 0 && <>
           {!id && <SmartPaste onApply={applyPaste} />}
-          <Fld hl={hl.has('title')} l={t('f_title')}><input value={f.title} onChange={(e) => u('title', e.target.value)} placeholder="Nandi Hills sunrise trek" maxLength={90} /></Fld>
-          <div className="field"><span className="f" id="catl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_category')}</span><div className="chips wrapx" role="group" aria-labelledby="catl">{Object.entries(CATS).map(([k, c]) => <button key={k} type="button" className={'chip' + (f.category === k ? ' on' : '')} aria-pressed={f.category === k} onClick={() => { u('category', k); u('emoji', c.e); }}><span aria-hidden="true">{c.e}</span> {c.label}</button>)}</div></div>
-          <Fld hl={hl.has('description')} l={t('f_desc')} hint={t('f_desc_hint')}><textarea value={f.description} onChange={(e) => u('description', e.target.value)} style={{ minHeight: 130 }} /></Fld>
+          {reqDraft && <div className="banner info small" role="status" style={{ display: 'block' }}><b>{t('rq_draft_prefill')}</b><div style={{ marginTop: 4 }}>{t('rq_reopen_note')}</div></div>}
+          <Fld hl={hl.has('title')} l={t('f_title')} hint={reqDraft ? t('rq_locked') : undefined}><input value={f.title} onChange={(e) => u('title', e.target.value)} placeholder="Nandi Hills sunrise trek" maxLength={90} readOnly={reqDraft} /></Fld>
+          <div className="field"><span className="f" id="catl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_category')}</span><div className="chips wrapx" role="group" aria-labelledby="catl">{Object.entries(CATS).map(([k, c]) => <button key={k} type="button" className={'chip' + (f.category === k ? ' on' : '')} disabled={reqDraft && f.category !== k} aria-pressed={f.category === k} onClick={() => { u('category', k); u('emoji', c.e); }}><span aria-hidden="true">{c.e}</span> {c.label}</button>)}</div></div>
+          <Fld hl={hl.has('description')} l={t('f_desc')} hint={t('f_desc_hint')} err={tooLong ? t('err_too_long_field', { max: DESC_MAX }) : undefined} cc={<CharCount value={f.description} max={DESC_MAX} />}><textarea value={f.description} maxLength={DESC_MAX} onChange={(e) => { setTooLong(false); u('description', e.target.value); }} style={{ minHeight: 130 }} /></Fld>
           <div className="field"><span id="vibel" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_vibe')}</span><div className="chips wrapx" role="group" aria-labelledby="vibel">{VIBES.filter((v) => v !== 'women-only').map((v) => <button key={v} type="button" className={'chip' + (f.vibe_tags.includes(v) ? ' on' : '')} aria-pressed={f.vibe_tags.includes(v)} onClick={() => toggleVibe(v)}>{v}</button>)}</div></div>
         </>}
         {s === 1 && <>

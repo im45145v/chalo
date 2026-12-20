@@ -305,3 +305,11 @@ Frontend-visible contract changes (backend hardening round):
 - **Visibility**: `/hosts/:handle` upcoming, `/series/:id` (404 when the viewer can see none of its plans), communities (counts too), shelves, request `fulfilled_event`, SEO meta counts all use the shared `canView`.
 - **Crews + blocks**: crew rooms hide messages from users I blocked, and messages from someone who blocked me written after the block; the crew member list hides blocked pairs both ways; crew room `last_message` respects this.
 - **Validation**: wrong-typed bodies on POST /requests, /host/series, fulfil, run-again, templates, thanks, crews, `PATCH /me` and event drafts return 400, never 500.
+
+## Final polish
+- `POST /reports` accepts `target_type:'room'` (chat room id, event or crew). Reporter must be an active member of the room (403 `NOT_IN_ROOM`), 24h dedupe (409 `DUPLICATE_REPORT`). Admin list shows `target:{room_id, event_id, crew_id, kind}`.
+- `POST /host/events/import-text`: `draft.title` is a concise title (first sentence/line, emojis/hashtags stripped, at most 80 chars); the remainder of that line is kept at the start of `draft.description`.
+- Event cards/detail add `series_id` (null when not in a series) next to `series:{id,index,count}`.
+- Event cards/detail add `in_priority` (true when the viewer is in the run-again priority crowd, or staff; false otherwise, including logged out) and `priority_until` (already present, null once the window passes). Show the priority banner only when `priority_until && !in_priority`.
+- `GET /events/:id/translate?lang=hi|te|kn`: mock provider now returns visibly labelled text (`'[Telugu demo] ' + original`, `[Hindi demo]`, `[Kannada demo]`) and `demo_translation:true`, plus `demo_label`. Safety lines unchanged.
+- Admin: `GET /admin/crews`, `GET /admin/album-reports`, `GET /admin/requests?status=open|hidden|reported` now exist with actions: `POST /admin/crews/:id/dissolve`, `POST /admin/album-photos/:id/hide|restore`, `POST /admin/requests/:id/hide|restore`. Lists carry an `actions` array per row.

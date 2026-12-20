@@ -8,12 +8,16 @@ import { Skeleton, Empty, Sheet, Toggle } from '../components.jsx';
 import { RequestCard, ThanksSummary } from './Boards.jsx';
 import { fmtWhen, setTitle, localInputToIso, isoToLocalInput, rupees, plural } from '../util.js';
 import { safeGet } from './lib.js';
+import { CharCount } from './Small.jsx';
 
 /* ---------- Demand board for hosts ---------- */
 export function HostDemand() {
   const { t, loc } = useApp(); const nav = useNavigate(); const { showToast } = useApp();
   const [items, setItems] = useState(null); const [sel, setSel] = useState(null); const [gone, setGone] = useState(false);
+  const [unv, setUnv] = useState(false); const [gv, setGv] = useState(false);
   useEffect(() => setTitle(t('dm_title')), [t]);
+  // Learn the host's tier from their own plans (any plan card carries host.tier). T0 = not verified yet.
+  useEffect(() => { safeGet('/host/events').then((d) => { const h = arr(d || {}, 'events')[0]?.host; if (h && (h.tier === 'T0' || h.verified === false)) setUnv(true); }).catch(() => {}); }, []);
   const load = useCallback(() => safeGet('/host/requests', { city: loc.city }).then((d) => { if (!d) setGone(true); else setItems(arr(d, 'requests')); }).catch((e) => { showToast(e.message, true); setItems([]); }), [loc.city]);
   useEffect(() => { load(); }, [load]);
   return (
@@ -21,20 +25,26 @@ export function HostDemand() {
       <header className="topbar"><Link to="/host" className="back" aria-label={t('back')}><I.back /></Link><h1>{t('dm_title')}</h1></header>
       <main className="page stack">
         <p className="small muted" style={{ margin: 0 }}>{t('dm_note')}</p>
-        {gone ? <Empty text={t('rq_unavailable')} /> : items === null ? <Skeleton n={3} h={110} /> : items.length === 0 ? <Empty text={t('dm_empty')} /> : items.map((r) => <RequestCard key={r.id} r={r} host={r.demand || { plus_count: r.plus_count }} onChanged={load} onFulfil={setSel} />)}
+        {unv && <div className="banner warn small" role="status" style={{ display: 'block' }}><b>{t('rq_verified_only')}</b><div style={{ marginTop: 6 }}><button className="btn sm primary" onClick={() => setGv(true)}>{t('rq_get_verified')}</button></div></div>}
+        {gone ? <Empty text={t('rq_unavailable')} /> : items === null ? <Skeleton n={3} h={110} /> : items.length === 0 ? <Empty text={t('dm_empty')} /> : items.map((r) => <RequestCard key={r.id} r={r} host={r.demand || { plus_count: r.plus_count }} onChanged={load} locked={unv} onFulfil={(x) => (unv ? setGv(true) : setSel(x))} />)}
       </main>
-      {sel && <FulfilSheet r={sel} onClose={() => setSel(null)} onDone={(ev) => nav(`/host/edit/${ev.id}`)} />}
+      {sel && <FulfilSheet r={sel} onClose={() => setSel(null)} onUnverified={() => { setSel(null); setUnv(true); setGv(true); }} onDone={(ev) => { try { localStorage.setItem('chalo_reqdraft_' + ev.id, JSON.stringify({ title: sel.title, plus: sel.plus_count })); } catch {} nav(`/host/edit/${ev.id}`, { state: { fromRequest: sel.title } }); }} />}
+      {gv && <GetVerifiedSheet onClose={() => setGv(false)} />}
     </>
   );
 }
-function FulfilSheet({ r, onClose, onDone }) {
+export function GetVerifiedSheet({ onClose }) {
+  const { t } = useApp();
+  return <Sheet title={t('rq_gv_h')} onClose={onClose}><div className="stack-s"><p className="small" style={{ margin: 0 }}>{t('rq_gv_1')}</p><p className="small" style={{ margin: 0 }}>{t('rq_gv_2')}</p><p className="small muted" style={{ margin: 0 }}>{t('rq_gv_3')}</p><Link className="btn primary block" to="/host" onClick={onClose}>{t('rq_gv_cta')}</Link></div></Sheet>;
+}
+function FulfilSheet({ r, onClose, onDone, onUnverified }) {
   const { t, showToast } = useApp();
   const next = new Date(Date.now() + 8 * 864e5); next.setHours(10, 0, 0, 0);
   const [v, setV] = useState(isoToLocalInput(next.toISOString())); const [min, setMin] = useState(6); const [max, setMax] = useState(12); const [pr, setPr] = useState(Math.round((r.max_price_paise || 0) / 100)); const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
     try { const d = await post(`/host/requests/${r.id}/fulfil`, { starts_at: localInputToIso(v), min_seats: +min, max_seats: +max, price_paise: Math.round(+pr * 100) }); showToast(t('dm_draft_made')); onDone(d.event || d); }
-    catch (e) { showToast(e.code === 'REQUEST_NOT_OPEN' ? t('dm_not_open') : e.message, true); }
+    catch (e) { if (e.code === 'HOST_NOT_VERIFIED') return onUnverified(); showToast(e.code === 'REQUEST_NOT_OPEN' ? t('dm_not_open') : e.message, true); }
     setBusy(false);
   };
   return <Sheet title={t('rq_fulfil')} onClose={onClose}>
@@ -42,7 +52,7 @@ function FulfilSheet({ r, onClose, onDone }) {
     <div className="field" style={{ marginTop: 10 }}><label className="f" htmlFor="fl-d">{t('new_start')}</label><input id="fl-d" type="datetime-local" value={v} onChange={(e) => setV(e.target.value)} /></div>
     <div className="row"><div className="field grow"><label className="f" htmlFor="fl-a">{t('min_seats')}</label><input id="fl-a" type="number" min="2" value={min} onChange={(e) => setMin(e.target.value)} /></div><div className="field grow"><label className="f" htmlFor="fl-b">{t('max_seats')}</label><input id="fl-b" type="number" min="2" value={max} onChange={(e) => setMax(e.target.value)} /></div></div>
     <div className="field"><label className="f" htmlFor="fl-p">{t('price_rs')}</label><input id="fl-p" type="number" min="0" value={pr} onChange={(e) => setPr(e.target.value)} /></div>
-    <p className="tiny muted">{t('dm_fulfil_note')}</p>
+    <p className="tiny muted" style={{ marginBottom: 4 }}>{t('dm_fulfil_note')}</p><p className="tiny" style={{ margin: '0 0 8px' }}><b>{t('rq_reopen_note')}</b></p>
     <button className={'btn primary block' + (busy ? ' busy' : '')} disabled={busy} onClick={go}>{t('dm_make_draft')}</button>
   </Sheet>;
 }
@@ -98,7 +108,7 @@ export function TemplatesSheet({ onClose }) {
 }
 export function SameAgainSheet({ e, onClose }) {
   const { t, showToast } = useApp(); const [early, setEarly] = useState(false); const [busy, setBusy] = useState(false);
-  const go = async () => { setBusy(true); try { const d = await post(`/host/events/${e.id}/same-again`, { early_access: early }); showToast(t('sa_sent', { n: d.notified ?? 0 })); onClose(); } catch (x) { showToast(x.code === 'BROADCAST_LIMIT' ? t('sa_limit') : x.message, true); } setBusy(false); };
+  const go = async () => { setBusy(true); try { const d = await post(`/host/events/${e.id}/same-again`, { early_access: early }); showToast(t('sa_sent', { n: d.notified ?? 0 })); onClose(); } catch (x) { showToast(x.status === 429 ? t('sa_limit_r6') : x.code === 'BROADCAST_LIMIT' ? t('sa_limit') : x.message, true); } setBusy(false); };
   return <Sheet title={t('sa_h')} onClose={onClose}><p className="small muted">{t('sa_note')}</p><Toggle checked={early} onChange={setEarly} label={t('sa_early')}><span><b>{t('sa_early')}</b><span className="hint" style={{ display: 'block' }}>{t('sa_early_note')}</span></span></Toggle><button className={'btn primary block' + (busy ? ' busy' : '')} style={{ marginTop: 12 }} disabled={busy} onClick={go}>{t('sa_send')}</button><p className="tiny muted" style={{ marginTop: 8 }}>{t('sa_once')}</p></Sheet>;
 }
 
@@ -107,15 +117,18 @@ const FIELD_LABEL = { title: 'wz_f_title', description: 'wz_f_desc', starts_at: 
 export const labelOf = (k, t) => { const key = FIELD_LABEL[k]; return key ? t(key) : k; };
 
 /** Smart paste: rule-based parse of a WhatsApp invite into draft fields. */
+const SP_MAX = 6000;
 export function SmartPaste({ onApply }) {
   const { t, showToast } = useApp(); const [open, setOpen] = useState(false); const [txt, setTxt] = useState(''); const [busy, setBusy] = useState(false); const [res, setRes] = useState(null);
-  const go = async () => { setBusy(true); try { const d = await post('/host/events/import-text', { text: txt }); setRes(d); onApply(d); } catch (e) { showToast(e.status === 404 ? t('sp_unavailable') : e.message, true); } setBusy(false); };
+  const [err, setErr] = useState('');
+  const go = async () => { setBusy(true); setErr(''); try { const d = await post('/host/events/import-text', { text: txt }); setRes(d); onApply(d); } catch (e) { const m = e.status === 404 ? t('sp_unavailable') : e.status === 413 ? t('sp_too_long', { max: SP_MAX }) : e.message; setErr(m); } setBusy(false); };
   if (!open) return <button type="button" className="btn block" onClick={() => setOpen(true)}><I.edit size={18} />{t('sp_btn')}</button>;
   return <section className="card pad stack-s" style={{ marginBottom: 14 }} aria-label={t('sp_btn')}>
     <div className="row between"><h3>{t('sp_btn')}</h3><span className="tag warn">{t('sp_demo')}</span></div>
     <p className="small muted" style={{ margin: 0 }}>{t('sp_note')}</p>
-    <textarea value={txt} rows={5} maxLength={3000} onChange={(e) => setTxt(e.target.value)} placeholder={t('sp_ph')} aria-label={t('sp_btn')} />
-    <button type="button" className={'btn primary block' + (busy ? ' busy' : '')} disabled={busy || txt.trim().length < 10} onClick={go}>{t('sp_go')}</button>
+    <textarea value={txt} rows={5} onChange={(e) => { setTxt(e.target.value); setErr(''); }} placeholder={t('sp_ph')} aria-label={t('sp_btn')} aria-invalid={txt.length > SP_MAX || !!err} />
+    <CharCount value={txt} max={SP_MAX} />{(txt.length > SP_MAX || err) && <div className="err-inline" role="alert">{err || t('sp_too_long', { max: SP_MAX })}</div>}
+    <button type="button" className={'btn primary block' + (busy ? ' busy' : '')} disabled={busy || txt.trim().length < 10 || txt.length > SP_MAX} onClick={go}>{t('sp_go')}</button>
     {res && <div className="banner ok small" role="status"><b>{t('sp_filled')}</b> {t('sp_check')}{res.missing?.length > 0 && <><div style={{ marginTop: 6 }}><b>{t('sp_missing')}</b></div><ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>{res.missing.map((m) => <li key={m}>{labelOf(m, t)}</li>)}</ul></>}</div>}
   </section>;
 }
@@ -123,7 +136,7 @@ export function SmartPaste({ onApply }) {
 /** Friendly, non-blocking description lint. */
 export function LintNudges({ draft }) {
   const { t } = useApp(); const [w, setW] = useState([]); const [off, setOff] = useState(false);
-  useEffect(() => { if (off) return; const h = setTimeout(() => { post('/host/events/lint', { draft }).then((d) => setW(d.warnings || [])).catch((e) => { if (e.status === 404) setOff(true); }); }, 600); return () => clearTimeout(h); }, [draft.title, draft.description, draft.price_paise, off]);
+  useEffect(() => { if (off) return; const h = setTimeout(() => { post('/host/events/lint', { draft: { ...draft, title: String(draft.title || '').slice(0, 5000), description: String(draft.description || '').slice(0, 5000) } }).then((d) => setW(d.warnings || [])).catch((e) => { if (e.status === 404) setOff(true); }); }, 600); return () => clearTimeout(h); }, [draft.title, draft.description, draft.price_paise, off]);
   if (!w.length) return null;
   return <section className="banner info small" aria-label={t('lint_h')}><b>{t('lint_h')}</b><ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{w.map((x, i) => <li key={x.code + i}>{x.message}</li>)}</ul><div className="tiny muted" style={{ marginTop: 4 }}>{t('lint_note')}</div></section>;
 }

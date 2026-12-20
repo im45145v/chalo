@@ -116,7 +116,7 @@ function PlanCard({ it }) {
 }
 
 const NT = { cohost_invite: ['🤝', 'info'], cohost_accepted: ['🤝', 'ok'], no_show_final: ['⚠️', 'bad'], attendance_claim_accepted: ['✅', 'ok'], attendance_claim_rejected: ['ℹ️', 'info'], attendance_claim: ['📝', 'info'], waitlist_claim: ['🎟️', 'warn'], waitlist_promoted: ['🎉', 'ok'], refund: ['↩️', 'info'], checkin_refund: ['↩️', 'info'], approved: ['✅', 'ok'], readmitted: ['✅', 'ok'], rejected: ['🚫', 'bad'], deadline_extended: ['⏳', 'info'], confirmed: ['🎉', 'ok'], event_cancelled: ['😔', 'bad'], chat_open: ['💬', 'ok'], announcement: ['📣', 'warn'], approval_request: ['🙋', 'info'], payment_failed: ['⚠️', 'bad'], no_show: ['⚠️', 'bad'], rate_prompt: ['⭐', 'info'], removed: ['🚫', 'bad'], postponed: ['🗓️', 'warn'], confirm_window: ['⏰', 'warn'], confirm_reminder: ['⏰', 'warn'], event_confirmed: ['🎉', 'ok'], event_unconfirmed: ['📉', 'warn'], claim_expired: ['⌛', 'info'], run_anyway: ['👍', 'info'], event_updated: ['📝', 'info'], arrived_safe: ['🛡️', 'ok'], reached_home: ['🏠', 'ok'], crew_offer: ['🫖', 'info'], crew_event_invite: ['🫖', 'info'], request_fulfilled: ['🙌', 'ok'], series_confirm: ['📅', 'warn'], series_reconfirm: ['📅', 'info'], run_again: ['🔁', 'ok'] };
-const DECIDE_TYPES = ['confirm_window', 'confirm_reminder', 'event_confirmed'];
+const DECIDE_TYPES = ['confirm_window', 'confirm_reminder', 'event_confirmed', 'series_reconfirm'];
 
 function Left({ to }) {
   const { t } = useApp();
@@ -149,7 +149,7 @@ function NotifItem({ n }) {
           {decide && by && <div className="decide-inline"><I.clock size={16} aria-hidden="true" /> {t('decide_by', { time: fmtDL(by) })}{n.data?.needed > 0 ? ` · ${t('needs_n_more', { n: n.data.needed })}` : ''}</div>}
           {claim && <div className="small" style={{ marginTop: 2 }}>{t('claim_within')} <Left to={claim} /></div>}
           <div className="tiny muted">{!n.read && <span className="sr">{t('unread')}. </span>}{fmtWhen(n.created_at)}</div>
-          {decide && to && <Link to={to} className="btn primary sm" style={{ marginTop: 6 }}>{n.type === 'event_confirmed' ? t('lock_seat') : t('confirm_now')}</Link>}
+          {decide && to && <Link to={to} className="btn primary sm" style={{ marginTop: 6 }}>{n.type === 'event_confirmed' || n.type === 'series_reconfirm' ? t('lock_seat') : t('confirm_now')}</Link>}
           {invId && <div className="invite-card" role="group" aria-label={t('cohost_invite_title')}>
             {inv === 'accepted' ? <b role="status">{t('cohost_accepted_toast')}</b> : inv === 'declined' ? <span role="status" className="muted">{t('cohost_declined_toast')}</span> : inv === 'gone' ? <span className="muted" role="status">{t('invite_gone')}</span>
               : <div className="row" style={{ marginTop: 6 }}><button className="btn primary sm grow" onClick={() => respond('accept')}>{t('accept')}</button><button className="btn sm grow" onClick={() => respond('decline')}>{t('decline')}</button></div>}</div>}

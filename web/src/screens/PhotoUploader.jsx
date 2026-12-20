@@ -20,9 +20,19 @@ export async function shrink(file) {
   let blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.8));
   if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.8));
   if (!blob) throw new Error('Could not process this image');
+  if (blob.size > 3 * 1048576) { const e = new Error('too big'); e.code = 'TOO_BIG_AFTER'; e.mb = Math.round(blob.size / 104857.6) / 10; throw e; }
   return blob;
 }
 
+export const MAX_PHOTO_MB = 3; const RAW_MAX_MB = 25;
+/** Client-side checks before any work or upload: returns a translated error string or ''. */
+export function checkImageFile(f, t) {
+  const ty = (f.type || '').toLowerCase(); const mb = f.size / 1048576;
+  if (!ty.startsWith('image/')) return t('err_img_not_image');
+  if (/heic|heif|tiff|bmp|svg|gif/.test(ty)) return t('err_img_type');
+  if (mb > RAW_MAX_MB) return t('err_img_big', { mb: Math.round(mb), max: RAW_MAX_MB });
+  return '';
+}
 export const initPhotos = (urls) => (urls || []).map((u) => ({ key: 'p' + ++seq, status: 'done', url: u, preview: photoUrl(u), progress: 1 }));
 
 /** Controlled by parent: `items` + `setItems`, `cover` + `setCover`. */
@@ -44,14 +54,15 @@ export default function PhotoUploader({ items, setItems, cover, setCover }) {
         const d = await upload('/host/uploads', blob, (p) => upd(it.key, { progress: p }));
         upd(it.key, { status: 'done', url: d.url, progress: 1, blob: null, file: null });
       } catch (e) {
-        upd(it.key, { status: 'failed', err: e.status === 403 ? t('photo_need_host') : e.status === 0 ? t('photo_offline') : e.message, offline: e.status === 0 });
+        upd(it.key, { status: 'failed', err: e.status === 403 ? t('photo_need_host') : e.status === 0 ? t('photo_offline') : e.code === 'TOO_BIG_AFTER' ? t('err_img_big', { mb: e.mb, max: MAX_PHOTO_MB }) : e.status ? e.message : t('err_bad_image'), offline: e.status === 0 });
       }
       busy.current = false; setItems((l) => [...l]);
     })();
   }, [items, online]);
   const add = (files) => {
-    const room = MAX - items.length; const picked = [...files].filter((f) => f.type.startsWith('image/')).slice(0, Math.max(0, room));
-    if (files.length > room) showToast(t('photo_max', { n: MAX }), true);
+    const room = MAX - items.length; const all = [...files]; const bad = all.map((f) => checkImageFile(f, t)).find(Boolean);
+    const picked = all.filter((f) => !checkImageFile(f, t)).slice(0, Math.max(0, room));
+    if (bad) showToast(bad, true); else if (files.length > room) showToast(t('photo_max', { n: MAX }), true);
     setItems((l) => [...l, ...picked.map((file) => ({ key: 'p' + ++seq, status: 'queued', file, preview: URL.createObjectURL(file), progress: 0 }))]);
   };
   const move = (i, d) => { const j = i + d; if (j < 0 || j >= items.length) return; const l = [...items]; [l[i], l[j]] = [l[j], l[i]]; setItems(l); if (cover === i) setCover(j); else if (cover === j) setCover(i); };

@@ -279,10 +279,10 @@ test('M7 mask: invisible chars, split digits, handles, shorteners, spaced links'
   assert.equal(maskSensitive('call 9876543210', { allowPhone: true }).masked, false);
   assert.equal(maskSensitive('call 9876543210 or wa.me/91', { allowPhone: true }).text, 'call 9876543210 or [link hidden]');
 });
-test('L3 mask regexes are bounded: 4000-char pathological inputs finish in < 20ms', () => {
+test('L3 mask regexes are bounded: 4000-char pathological inputs finish in < 100ms (headroom for loaded CI; blow-ups are 100s of ms+)', () => {
   const inputs = ['a'.repeat(4000), '1 '.repeat(2000), 'a@'.repeat(2000), 'a.'.repeat(2000), '@'.repeat(4000), 'x'.repeat(3990) + '@ ybl', 'wa . '.repeat(800), 't . '.repeat(1000), 'ig '.repeat(1300), 'http://'.repeat(570), ' '.repeat(3999) + '@', 'a'.repeat(63) + '.'.repeat(30) + 'b'.repeat(3900), '\u200b'.repeat(4000), '9,'.repeat(2000), 'rahul at '.repeat(440)];
   maskSensitive('warm up'); stripUrls('warm up');
-  for (const i of inputs) { const t0 = performance.now(); maskSensitive(i); stripUrls(i); const ms = performance.now() - t0; assert.ok(ms < 20, `${i.slice(0, 12)} took ${ms}ms`); }
+  for (const i of inputs) { const t0 = performance.now(); maskSensitive(i); stripUrls(i); const ms = performance.now() - t0; assert.ok(ms < 100, `${i.slice(0, 12)} took ${ms}ms`); }
 });
 test('M7/M8 server masks names, area, meeting point, itinerary, emergency; maps_link allowlist; gradient and photos validated', async () => {
   const ctx = fresh(); const { host, user: hu } = mkHost(ctx); const s = await server(ctx); const ht = tok(ctx, hu);

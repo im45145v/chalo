@@ -147,5 +147,5 @@ export function inviteToEvent(ctx, user, crewId, ev) {
   if (room) L.sysMsg(ctx, room.id, `${firstName(user.name)} suggested a plan: ${ev.title}.`);
   return { notified: n };
 }
-export const adminCrews = (ctx) => ({ crews: ctx.all(`SELECT * FROM crews ORDER BY created_at DESC LIMIT 200`).map((c) => ({ id: c.id, name: c.name, status: c.status, created_at: c.created_at,
+export const adminCrews = (ctx) => ({ crews: ctx.all(`SELECT * FROM crews ORDER BY created_at DESC LIMIT 200`).map((c) => ({ id: c.id, name: c.name, status: c.status, created_at: c.created_at, actions: c.status === 'dissolved' ? [] : ['dissolve'],
   members: ctx.all(`SELECT u.id, u.name, m.state FROM crew_members m JOIN users u ON u.id=m.user_id WHERE m.crew_id=?`, c.id).map((u) => ({ user_id: u.id, first_name: firstName(u.name), state: u.state })) })) });

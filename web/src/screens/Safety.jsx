@@ -18,7 +18,7 @@ export function ReportSheet({ type, id, onClose, userId, name }) {
     } catch (e) { showToast(e.message, true); }
   };
   return <Sheet title={name ? t('report_name', { name }) : t('report')} onClose={() => onClose(false)}>
-    <p className="small muted">{t('report_anon')}</p>
+    <p className="small muted">{type === 'room' ? t('report_room_note') : t('report_anon')}</p>
     <fieldset className="stack-s" style={{ border: 0, padding: 0, margin: 0 }}><legend className="sr">{t('reason')}</legend>{[['unsafe', t('r_unsafe')], ['harassment', t('r_harass')], ['scam', t('r_scam')], ['fake', t('r_fake')], ['other', t('r_other')]].map(([v, l]) => <label className="check" key={v}><input type="radio" name="rr" checked={reason === v} onChange={() => setReason(v)} /><span>{l}</span></label>)}</fieldset>
     <textarea placeholder={t('details_optional')} aria-label={t('details_optional')} value={note} onChange={(x) => setNote(x.target.value)} />
     {userId && <label className="check"><input type="checkbox" checked={alsoBlock} onChange={(e) => setAlsoBlock(e.target.checked)} /><span>{t('also_block', { name: name || '' })}</span></label>}

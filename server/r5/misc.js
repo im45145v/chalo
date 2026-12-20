@@ -34,7 +34,8 @@ export function catchUp(ctx, room, user, afterSeq = 0) {
 
 // ---------- 18. Translations (mock provider; real one plugs into TranslationProvider)
 /** interface TranslationProvider { name: string; translate(text: string, lang: 'hi'|'te'|'kn'): Promise<string|{text:string}> } */
-export const MockTranslationProvider = { name: 'mock', demo: true, async translate(text) { return text; } };
+const DEMO_LABEL = { hi: '[Hindi demo] ', te: '[Telugu demo] ', kn: '[Kannada demo] ' };
+export const MockTranslationProvider = { name: 'mock', demo: true, async translate(text, lang) { return (DEMO_LABEL[lang] || '[Demo] ') + text; } };
 let provider = MockTranslationProvider;
 export const setTranslationProvider = (p) => { provider = p || MockTranslationProvider; };
 export const TRANSLATE_LANGS = { hi: 'hi-Latn', te: 'te', kn: 'kn' };
@@ -58,7 +59,7 @@ export async function translateEvent(ctx, ev, lang) {
     ctx.run('INSERT OR REPLACE INTO translations(source_hash,lang,text,provider,created_at) VALUES (?,?,?,?,?)', h, lang, t, provider.name, ctx.nowISO());
     fields[k] = t;
   }
-  const out = { lang, original_lang: 'en', provider: provider.name, demo_translation: !!provider.demo, cached: total > 0 && cached === total, cached_fields: cached, fields,
+  const out = { lang, original_lang: 'en', provider: provider.name, demo_translation: !!provider.demo, demo_label: provider.demo ? (DEMO_LABEL[lang] || '[Demo] ').trim() : null, cached: total > 0 && cached === total, cached_fields: cached, fields,
     itinerary: (e.itinerary || []).map((i, n) => ({ time: i.time, text: fields[`itinerary.${n}`] ?? i.text })),
     safety_lines: safetyLines(TRANSLATE_LANGS[lang]), safety_lines_source: 'approved_templates', needs_native_review: !!LOCALES.find((l) => l.code === TRANSLATE_LANGS[lang])?.needs_native_review,
     note: 'Money, refund and safety lines are never machine-translated: they come from reviewed templates. Titles and descriptions use the translation provider.' };

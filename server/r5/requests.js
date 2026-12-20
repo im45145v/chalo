@@ -177,5 +177,5 @@ E.publishHooks.push(onPublish);
 
 export function adminList(ctx, status) {
   const where = status === 'hidden' ? 'hidden=1' : status === 'reported' ? `id IN (SELECT request_id FROM plan_request_reports)` : `status='open' AND hidden=0`;
-  return { requests: ctx.all(`SELECT * FROM plan_requests WHERE ${where} ORDER BY created_at DESC LIMIT 200`).map((r) => ({ ...requestView(ctx, r, null), hidden: !!r.hidden, user_id: r.user_id, reports: ctx.all('SELECT reason, created_at FROM plan_request_reports WHERE request_id=?', r.id) })) };
+  return { requests: ctx.all(`SELECT * FROM plan_requests WHERE ${where} ORDER BY created_at DESC LIMIT 200`).map((r) => ({ ...requestView(ctx, r, null), hidden: !!r.hidden, actions: [r.hidden ? 'restore' : 'hide'], user_id: r.user_id, reports: ctx.all('SELECT reason, created_at FROM plan_request_reports WHERE request_id=?', r.id) })) };
 }

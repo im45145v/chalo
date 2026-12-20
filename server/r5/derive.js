@@ -28,7 +28,7 @@ export function womenHosted(ctx, host) {
   return ctx.get('SELECT gender FROM users WHERE id=?', host.user_id)?.gender === 'female';
 }
 
-export function cardExtras(ctx, ev, e) {
+export function cardExtras(ctx, ev, e, viewer, staff = false) {
   const now = ctx.nowISO(), host = ctx.get('SELECT * FROM hosts WHERE id=?', ev.host_id);
   const comm = jparse(ev.community_ids, []);
   const names = comm.length ? ctx.all(`SELECT slug, name FROM communities WHERE slug IN (${comm.map(() => '?').join(',')})`, ...comm) : [];
@@ -40,7 +40,8 @@ export function cardExtras(ctx, ev, e) {
     collection: jparse(ev.collection, []), communities: names,
     early_access_until: ev.early_access_until && ev.early_access_until > now ? ev.early_access_until : null,
     priority_until: ev.priority_until && ev.priority_until > now ? ev.priority_until : null,
-    series, series_state: ev.series_state || null,
+    in_priority: !!(viewer && ev.priority_until && ev.priority_until > now && (staff || ctx.get('SELECT 1 x FROM event_priority WHERE event_id=? AND user_id=?', ev.id, viewer.id))),
+    series_id: ev.series_id || null, series, series_state: ev.series_state || null,
     season: seasonAt(ctx.nowMs()), event_season: seasonAt(dayMs),
     women_hosted: womenHosted(ctx, host), women_hosted_basis: 'self_declared',
   };

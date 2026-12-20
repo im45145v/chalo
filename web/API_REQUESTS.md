@@ -38,3 +38,8 @@
 6. Priority window: event detail exposes priority_until, but there is no flag telling the viewer whether they are in the priority crowd, so an eligible attendee also sees "priority window for last time's crowd" banner. Suggest `in_priority:true|false`.
 7. Admin UI has no surface for /admin/crews, /admin/album-reports, /admin/requests (endpoints exist); not built.
 8. Dev servers: nothing server-side; note the demo seed uses random slug suffixes per boot.
+
+## Round 5 security follow-ups (frontend asks)
+- Expose current follow prefs (`broadcasts`, `first_look`) on GET /hosts/:handle when following, so the toggles do not need a client cache.
+- Expose `source_request_id` (or `request_locked`) on host draft detail so the wizard can lock fields without local state.
+- Expose host `tier`/`verified` on GET /me (or GET /host/profile) so the demand board knows before a fulfil attempt.

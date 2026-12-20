@@ -23,3 +23,8 @@
 .mem .cover{height:90px}
 .crew-offer{background:var(--paper)}
 .tag.rel-reliable{background:var(--leaf);color:#1F1A17}.tag.rel-new{background:var(--chip);border-style:dashed}.tag.rel-flaky{background:var(--haldi);color:#1F1A17}
+.alb-ph{width:100%;aspect-ratio:1/1;border:2px dashed var(--ink);border-radius:12px;display:grid;place-items:center;background:var(--chip);color:var(--text)}
+.alb-hidden figcaption{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.cc{font-size:12px;color:var(--muted,#5E5249);text-align:right;margin-top:2px}.cc.warn{color:var(--error-text,#B3261E);font-weight:700}
+.hint-bad{font-size:13px;color:var(--error-text,#B3261E)}
+.adm-sec summary{cursor:pointer;min-height:44px;display:flex;align-items:center}

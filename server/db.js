@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS polls(id TEXT PRIMARY KEY, room_id TEXT NOT NULL, que
 CREATE TABLE IF NOT EXISTS poll_options(id TEXT PRIMARY KEY, poll_id TEXT NOT NULL, label TEXT NOT NULL, pos INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS poll_votes(poll_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, PRIMARY KEY(poll_id,user_id));
 CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, user_id TEXT NOT NULL, rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5), text TEXT, created_at TEXT NOT NULL, UNIQUE(event_id,user_id));
-CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, target_type TEXT NOT NULL CHECK(target_type IN ('message','user','event')),
+CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, target_type TEXT NOT NULL,
   target_id TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', resolution TEXT, created_at TEXT NOT NULL, resolved_at TEXT);
 CREATE TABLE IF NOT EXISTS blocks(blocker_id TEXT NOT NULL, blocked_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(blocker_id,blocked_id));
 CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, owner_id TEXT, event_id TEXT, url TEXT, kind TEXT, bytes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
@@ -144,6 +144,10 @@ function migrate(db) {
   addCol('chat_rooms', 'crew_id', 'TEXT');
   addCol('album_photos', 'appealed', 'INTEGER NOT NULL DEFAULT 0'); addCol('album_photos', 'restored_at', 'TEXT');
   addCol('plan_requests', 'fulfilled_at', 'TEXT');
+  const rsql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='reports'").get()?.sql || '';
+  if (/CHECK\s*\(\s*target_type/i.test(rsql)) { // older DB files: drop the CHECK so 'room' reports are allowed
+    db.exec('PRAGMA foreign_keys=OFF; BEGIN; ALTER TABLE reports RENAME TO reports_old; CREATE TABLE reports(id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'open\', resolution TEXT, created_at TEXT NOT NULL, resolved_at TEXT); INSERT INTO reports SELECT id,reporter_id,target_type,target_id,reason,status,resolution,created_at,resolved_at FROM reports_old; DROP TABLE reports_old; COMMIT; PRAGMA foreign_keys=ON;');
+  }
 }
 
 export function openDb(file = ':memory:') {

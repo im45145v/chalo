@@ -24,4 +24,20 @@ Accessibility: axe-core serious/critical = 0 on all new screens and sheets at 39
 360x640: no horizontal overflow on any new screen; community picker rows re-laid out (was cramped).
 Perf (slow 3G 500kbps/400ms RTT, 4x CPU, cold, cache off): first card at about 4.2 s, 160 KB transferred; warm repeat 0.5 s. Bundle: index JS 314.7 KB raw / 104.7 KB gzip, CSS 28.9 KB, dist total about 620 KB; Telugu/Kannada load lazily.
 Regression walk V: browse -> OTP login (resumes Maybe) -> threshold reached -> confirm + pay (mock UPI) -> Pakka -> chat (number masked); host create -> publish -> approve -> confirm -> check-in.
-Still C (not driven): crew propose-plan/leave, follow-prefs toggles on host page, Fulfil->wizard prefill on a draft, series_reconfirm notification copy.
+
+
+## Round 5 security + final polish (frontend adaptation)
+V = driven in a real browser against own instance (390x844 and 360x640 at 2x, screenshots looked at, axe-core serious/critical = 0 on every touched screen).
+1 Familiar faces: uses familiar_bucket ('a few'/'several') + first_timers_count >= 3; line hidden when null V (API mocked, real data needs attended history)
+2 Invites: friend landing works with only ?inv= V (logged out); INVITE_EXPIRED copy; no t= token read/shown for non-staff (share url comes from /card) V
+3 PATCH /me sends only the changed pref key V; 400 -> friendly toast V; accept_thanks toggle in Profile V
+4 Album: my_hidden tiles, "Hidden after reports" + appeal button, "Review requested" state V (API mocked)
+5 Uploads: client checks (type, 25 MB raw, 3 MB after resize), 415/413 friendly copy V
+6 413: smart paste counter (6000), wizard description counter (4000) + inline error and jump to step 1, lint fields truncated to 5000 V
+7 Requests: unverified host banner + "Get verified" explainer sheet V; fulfil -> draft prefilled, title/category locked notice + "Publish within 7 days or the request reopens" V; fulfilled-not-visible card shows "A host has taken this on"
+8 Caps: BROADCAST_LIMIT/RUN_AGAIN_EXISTS/DRAFT_LIMIT/CREW_INVITE_LIMIT/THANKS_LIMIT/NOT_HIDDEN/DUPLICATE_REPORT mapped in api.js to friendly copy (not individually driven)
+9 Polish: in_priority banner (non-eligible only), series_id, report type 'room' for crew chat V (report sent), concise smart-paste title V, "[demo translation]" tag shown with translations
+10 Admin: collapsible Crews (dissolve), Album reports (hide/restore), Plan requests (reported/open/hidden, hide/restore) V (lists load; actions not clicked)
+Old C items now V: crew propose-plan (201) and leave (200), follow-prefs toggles persist across reload, request->draft prefill, series_reconfirm shows "Lock my seat" with deadline.
+Regression V: attendee Maybe -> I'm in -> Pakka; host wizard -> review -> publish -> event page; smart paste -> fields.
+Blocked / notes: Telugu/Kannada new strings fall back to English (i18n.r6.js); follow prefs are cached client-side (no GET for current values); host tier is read from /host/events cards (not on /me); locked-field state of a request draft is tracked in localStorage (event JSON does not expose source_request_id).
