@@ -1,0 +1,11 @@
+node_modules/
+web/node_modules/
+server/data/
+*.sqlite
+*.sqlite-journal
+.env
+.DS_Store
+design/fonts/
+design/shots/
+design/critique/
+web/shots/

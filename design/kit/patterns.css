@@ -1,0 +1,83 @@
+/* Chalo visual kit: tokens + utility classes. Light default; dark via [data-theme="dark"] or OS preference
+   (set data-theme="light" to opt out). Motion = transform/opacity only. */
+:root{
+  --cream:#FFF4E0; --paper:#FFFBF2; --ink:#1F1A17; --orange:#FF5A1F; --haldi:#FFC21A;
+  --teal:#0E8F8A; --gulabi:#F2548B; --leaf:#2F9E5B; --mehendi:#7A8B3A; --error:#D7263D;
+  --bg:var(--cream); --card:var(--paper); --text:var(--ink); --accent:var(--orange);
+  --on-accent:#1F1A17;            /* ink on orange = 5.9:1; white on orange fails AA for body text */
+  --text-muted:#5E5249;           /* 6.7:1 on cream */
+  --accent-text:#B33A0A;          /* orange as readable text on cream/paper */
+  --teal-text:#0A6B67; --error-text:#B81F33;
+  --line:var(--ink); --shadow-ink:var(--ink); --dot:rgba(31,26,23,.14);
+  --sk-a:#EADFC8; --sk-b:#F6EBD3;
+  --r-card:16px; --r-pill:999px; --bw:2px; --sh:3px 3px 0 var(--shadow-ink);
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px;
+  --font-display:"Baloo 2","Noto Sans Devanagari","Noto Sans Kannada","Noto Sans Telugu",system-ui,sans-serif;
+  --font-body:"Noto Sans","Noto Sans Devanagari","Noto Sans Kannada","Noto Sans Telugu",system-ui,sans-serif;
+}
+[data-theme="dark"]{
+  --bg:#14110F; --card:#1E1A17; --text:#F5EBDD; --accent:#FF7A3D; --on-accent:#1F1A17;
+  --text-muted:#BBAE9F; --accent-text:#FF9A66; --teal-text:#4FD1CB; --error-text:#FF7B8B;
+  --line:#F5EBDD; --shadow-ink:#000; --dot:rgba(245,235,221,.12); --sk-a:#2A2420; --sk-b:#352E29;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#14110F; --card:#1E1A17; --text:#F5EBDD; --accent:#FF7A3D;
+    --text-muted:#BBAE9F; --accent-text:#FF9A66; --teal-text:#4FD1CB; --error-text:#FF7B8B;
+    --line:#F5EBDD; --shadow-ink:#000; --dot:rgba(245,235,221,.12); --sk-a:#2A2420; --sk-b:#352E29;
+  }
+}
+
+/* Block-print: halftone-ish dotted field. Put on a section background, never behind body text. */
+.bp-dots{background-color:var(--bg);background-image:radial-gradient(var(--dot) 1.6px,transparent 1.8px);background-size:14px 14px}
+.bp-stripe{background-image:repeating-linear-gradient(-45deg,var(--dot) 0 2px,transparent 2px 10px)}
+.bp-border{border:var(--bw) solid var(--line);background-image:radial-gradient(var(--dot) 1.4px,transparent 1.6px);background-size:10px 10px}
+
+/* Card + sticker */
+.card{background:var(--card);color:var(--text);border:var(--bw) solid var(--line);border-radius:var(--r-card);box-shadow:var(--sh)}
+.hard-shadow{box-shadow:var(--sh)}
+.sticker{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border:var(--bw) solid var(--line);border-radius:var(--r-pill);
+  background:var(--haldi);color:#1F1A17;font:800 13px/1.2 var(--font-display);box-shadow:2px 2px 0 var(--shadow-ink)}
+.sticker--teal{background:#0A6B67;color:#FFFBF2}  /* 6.0:1 */
+.sticker--gulabi{background:var(--gulabi);color:#1F1A17}
+.sticker--leaf{background:var(--leaf);color:#1F1A17}
+.tilt-l{transform:rotate(-3deg)} .tilt-r{transform:rotate(2.5deg)}   /* one tilted sticker per screen */
+
+/* Buttons: >=48px tall tap target */
+.btn{min-height:48px;padding:0 24px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;
+  border:var(--bw) solid var(--line);border-radius:var(--r-pill);background:var(--accent);color:var(--on-accent);
+  font:800 16px var(--font-display);box-shadow:var(--sh);transition:transform .15s ease,box-shadow .15s ease}
+.btn:active{transform:translate(3px,3px);box-shadow:0 0 0 var(--shadow-ink)}
+.btn:focus-visible,.chip:focus-visible,a:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
+.chip{min-height:44px;padding:0 16px;display:inline-flex;align-items:center;border:var(--bw) solid var(--line);border-radius:var(--r-pill);background:var(--card);color:var(--text);font:600 14px var(--font-body)}
+
+/* Progress dots: <div class="dots" style="--need:6"><i class="on"></i>...</div> */
+.dots{display:inline-flex;gap:6px;align-items:center}
+.dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--line);background:transparent;display:block}
+.dots i.on{background:var(--leaf)} .dots i.maybe{background:repeating-linear-gradient(45deg,var(--haldi) 0 3px,transparent 3px 6px)}
+.dots i.min{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--line)} /* marks the minimum needed */
+
+/* Skeleton shimmer (transform-only) */
+.skeleton{position:relative;overflow:hidden;background:var(--sk-a);border-radius:12px;min-height:16px}
+.skeleton::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--sk-b),transparent);transform:translateX(-100%);animation:sk 1.4s ease-in-out infinite}
+@keyframes sk{to{transform:translateX(100%)}}
+
+/* Confetti: 16 CSS-only particles. <div class="confetti" aria-hidden="true"><i></i>x16</div> (parent position:relative). Plays once. */
+.confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.confetti i{position:absolute;top:-8px;width:8px;height:12px;border-radius:2px;opacity:0;animation:cf 1.6s ease-out forwards}
+.confetti i:nth-child(4n+1){background:var(--orange)} .confetti i:nth-child(4n+2){background:var(--haldi)}
+.confetti i:nth-child(4n+3){background:var(--gulabi)} .confetti i:nth-child(4n){background:var(--teal)}
+.confetti i:nth-child(1){left:4%;--x:20px;--r:200deg;animation-delay:0s}.confetti i:nth-child(2){left:10%;--x:-14px;--r:-160deg;animation-delay:.1s}
+.confetti i:nth-child(3){left:17%;--x:26px;--r:300deg;animation-delay:.05s}.confetti i:nth-child(4){left:24%;--x:-20px;--r:-240deg;animation-delay:.2s}
+.confetti i:nth-child(5){left:31%;--x:12px;--r:180deg;animation-delay:.15s}.confetti i:nth-child(6){left:38%;--x:-26px;--r:-300deg;animation-delay:.08s}
+.confetti i:nth-child(7){left:45%;--x:18px;--r:260deg;animation-delay:.25s}.confetti i:nth-child(8){left:52%;--x:-10px;--r:-200deg;animation-delay:.02s}
+.confetti i:nth-child(9){left:58%;--x:24px;--r:340deg;animation-delay:.18s}.confetti i:nth-child(10){left:64%;--x:-22px;--r:-180deg;animation-delay:.12s}
+.confetti i:nth-child(11){left:70%;--x:14px;--r:220deg;animation-delay:.22s}.confetti i:nth-child(12){left:76%;--x:-16px;--r:-260deg;animation-delay:.06s}
+.confetti i:nth-child(13){left:82%;--x:22px;--r:280deg;animation-delay:.14s}.confetti i:nth-child(14){left:88%;--x:-12px;--r:-220deg;animation-delay:.28s}
+.confetti i:nth-child(15){left:93%;--x:16px;--r:240deg;animation-delay:.04s}.confetti i:nth-child(16){left:97%;--x:-18px;--r:-280deg;animation-delay:.16s}
+.confetti i:nth-child(n+17){display:none}
+@keyframes cf{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--x),240px) rotate(var(--r))}}
+
+@media (prefers-reduced-motion:reduce){
+  .skeleton::after{animation:none} .confetti{display:none} .btn{transition:none}
+}

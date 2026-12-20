@@ -1,0 +1,34 @@
+const { chromium } = require('playwright');
+const BASE = 'http://localhost:5173';
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  const errs = []; p.on('console', m => m.type() === 'error' && errs.push(m.text())); p.on('pageerror', e => errs.push('PAGEERR ' + e.message));
+  const S = (n) => p.screenshot({ path: `/home/user/chalo/web/shots/${n}.png` });
+  const loginAs = async (phone) => { const r = await p.request.post(BASE + '/api/dev/login-as', { data: { phone } }); const d = await r.json(); await p.evaluate((t) => localStorage.setItem('chalo_token', t), d.token); };
+  await p.goto(BASE); await loginAs('9000002008' ); await p.reload();
+  await p.goto(BASE + '/e/glass-bending-evening-f389'); await p.waitForSelector('h1'); await p.waitForTimeout(500);
+  await S('20-deposit-event');
+  await p.click('.cta >> text=/Confirm & pay/'); await p.waitForTimeout(700); await S('21-paysheet');
+  await p.click('text=Simulate a failed'); await p.waitForTimeout(1500); await S('22-payfail');
+  await p.click('text=Pay with PhonePe'); await p.waitForTimeout(2000); await S('23-paid');
+  await p.goto(BASE + '/e/beginner-badminton-doubles-61f4'); await p.waitForSelector('h1');
+  await p.click('.cta >> text=/I.m sure/').catch(()=>console.log('no sure btn')); await p.waitForTimeout(1500); await S('24-badminton');
+  const link = p.locator('text=Open chat'); if (await link.count()) { await link.click(); await p.waitForTimeout(1500);
+    await p.fill('input[aria-label=Message]', 'Hello squad! Call me on 9876543210'); await p.click('button[aria-label=Send]'); await p.waitForTimeout(1800); await S('25-chat'); } else console.log('no chat link');
+  // host
+  await p.goto(BASE); await loginAs('9000000011'); await p.goto(BASE + '/host'); await p.waitForTimeout(1200); await S('30-hostdash');
+  await p.click('text=Roster >> nth=0'); await p.waitForTimeout(1200); await S('31-roster');
+  await p.click('text=Announce'); await p.fill('textarea', 'Meet at gate 2 at 5am sharp. Bring water.'); await S('32-announce');
+  await p.click('text=Post & pin'); await p.waitForTimeout(800);
+  await p.goto(BASE + '/host/metrics'); await p.waitForTimeout(800); await S('33-metrics');
+  await p.goto(BASE + '/host/new'); await p.waitForTimeout(500); await S('34-wiz1');
+  await p.fill('input >> nth=0', 'Sunrise at Savandurga'); await p.click('text=Next'); await S('35-wiz2'); await p.click('text=Next');
+  await p.fill('input[type=datetime-local] >> nth=0', '2027-01-10T06:00'); await p.fill('input >> nth=0', 'Base gate'); await S('36-wiz3'); await p.click('text=Next');
+  await p.click('text=Fixed'); await S('37-wiz4'); await p.click('text=Next'); await p.fill('input[type=number] >> nth=0', '3'); await S('38-wiz5'); await p.click('text=Next'); await S('39-wiz6');
+  await p.goto(BASE); await loginAs('9000000001'); await p.goto(BASE + '/admin'); await p.waitForTimeout(1000); await S('40-admin');
+  await p.goto(BASE + '/h/rohan-trails'); await p.waitForTimeout(800); await S('41-hostpage');
+  console.log('ERRS', errs.slice(0, 10));
+  await b.close();
+})();

@@ -1,0 +1,21 @@
+const { chromium } = require('playwright');
+const BASE = process.env.BASE || 'http://localhost:5173';
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  const errs = []; p.on('console', m => m.type() === 'error' && errs.push(m.text())); p.on('pageerror', e => errs.push('PAGEERR ' + e.message));
+  const S = (n) => p.screenshot({ path: `/home/user/chalo/web/shots/${n}.png` });
+  await p.goto(BASE); await p.waitForSelector('.card'); await p.waitForTimeout(600); await S('01-explore');
+  await p.screenshot({ path: '/home/user/chalo/web/shots/01b-explore-full.png', fullPage: true });
+  await p.click('text=Near me'); await p.waitForTimeout(300); await S('02-near');
+  await p.click('text=Koramangala').catch(()=>{}); await p.click('text=Show plans within').catch(()=>{}); await p.waitForTimeout(800); await S('03-near-results');
+  await p.evaluate(() => localStorage.clear()); await p.goto(BASE); await p.waitForSelector('.card');
+  await p.locator('.card').first().click(); await p.waitForSelector('h1'); await p.waitForTimeout(500); await S('04-event');
+  await p.screenshot({ path: '/home/user/chalo/web/shots/04b-event-full.png', fullPage: true });
+  await p.click('.cta >> text=Maybe'); await p.waitForTimeout(400); await S('05-login');
+  await p.fill('#ph', '9000000099'); await p.click('text=Send OTP'); await p.fill('#otp', '123456'); await p.click('text=Verify & continue'); await p.waitForTimeout(500); await S('06-newuser');
+  await p.fill('#nm', 'Tester'); await p.click('text=Woman'); await p.click('.check input'); await p.click('text=Verify & continue'); await p.waitForTimeout(1200); await S('07-maybe');
+  console.log('ERRS', errs.slice(0, 10));
+  await b.close();
+})();
