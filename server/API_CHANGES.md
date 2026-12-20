@@ -117,7 +117,7 @@ Errors still `{error:{code,message}}`. Everything below is additive unless marke
 - `POST /host/uploads` raw body, `Content-Type: image/jpeg|image/png|image/webp`, max 3 MB, magic bytes verified (mismatch 415 `BAD_IMAGE`; too big 413 `TOO_LARGE`; other type 415 `UNSUPPORTED_TYPE`). Needs a host profile. -> `201 {id, url:'/uploads/<random>.jpg', bytes, content_type}`. Max 60 uploads per host (429 `UPLOAD_LIMIT`).
 - Files are served from `/uploads/<name>` (also `/api/uploads/<name>`) with `Cache-Control: public, max-age=31536000, immutable`.
 - Events (create/patch) accept `photos: [url...]` (max 8; each must be one of YOUR uploaded `/uploads/..` urls, else 403 `PHOTO_NOT_OWNED`; plain `https://` urls are also allowed) and `cover_photo_index` (0..photos.length-1, else 400). Card + detail return `photos[]`, `cover_photo_index`, `cover_photo` (url|null). The generated `cover{emoji,gradient}` stays as the fallback when there is no photo.
-- `DELETE /host/events/:id` (owner; draft or cancelled only, else 409 `CANNOT_DELETE`) removes the event and deletes its uploaded files. Photos dropped from `photos` on PATCH are deleted too when unreferenced.
+- `DELETE /host/events/:id` (owner; draft or cancelled only, else 409 `CANNOT_DELETE`) removes the event and deletes its uploaded files (a cancelled event that already has registrations/payments is kept for the money history: response `{deleted:false, archived:true}` and only its photos are deleted; otherwise `{deleted:true}`). Photos dropped from `photos` on PATCH are deleted too when unreferenced.
 
 ## 3. Refund tiers + attendee preview
 - `refund_tiers: [{hours_before, refund_pct}]`: max 4 tiers (400), `refund_pct` 0-100, must be monotonic (more hours before => refund_pct not lower), no duplicate `hours_before`. Normalised (sorted by hours desc) and snapshotted at publish; locked after publish (409 `FIELD_LOCKED`).
@@ -156,4 +156,8 @@ Errors still `{error:{code,message}}`. Everything below is additive unless marke
 
 ## 10. Production safety
 - `NODE_ENV=production`: OTP never falls back to 123456. Needs `OTP_PROVIDER=console` (random per-send code printed to server stdout, pilot only) or `OTP_CODE`; otherwise `POST /auth/otp` -> 503 `OTP_NOT_CONFIGURED` and a startup warning is printed. `MOCK_WEBHOOK_SECRET` required (else `/webhooks/mock` -> 503).
+- Env: `UPLOAD_DIR` (default `server/uploads`), `TRUST_PROXY`, `SEED_DEMO=0` (skip demo seed on start), `REQUEST_LOG=1` (JSON request logs outside production), `OTP_PROVIDER`, `OTP_CODE`, `MOCK_WEBHOOK_SECRET`.
 - `GET /healthz` and `/api/healthz` -> `{ok, uptime_s, db}`. Security headers (CSP, nosniff, Referrer-Policy, Permissions-Policy, X-Frame-Options, HSTS in prod). Structured JSON request logs with phone/token redaction. Write endpoints (POST/PATCH/PUT/DELETE) are rate limited -> 429 `RATE_LIMITED` + `Retry-After`. Production startup prints a go-live checklist.
+
+## Seed refresh (`npm run seed`)
+31 events: adds a women-only pottery circle (Indiranagar), a women-friendly pottery (Jubilee Hills), three introvert-friendly Hyderabad plans (`no-icebreakers`), a 2-day Warangal multi-day (`event_sessions`), and a 3-occurrence weekly series "Indiranagar Sunday Sketch Club" (shared `series_id`).

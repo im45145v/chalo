@@ -225,6 +225,41 @@ export function seedAll(ctx, { reset = false } = {}) {
     set: { gender_rule: 'women_only', deposit_mode: 'fixed', deposit_amount: 25000 } });
   join(h8, females(hyd), 3, 'sure', 0); join(h8, females(hyd), 2, 'maybe', 3);
 
+  // ===== Round 3 additions: women-friendly pottery, introvert-friendly Hyderabad, multi-day, recurring series =====
+  const wp = mkEvent('clay-and-co', { title: "Women's Pottery Circle: Indiranagar", category: 'craft', emoji: '🏺', gradient: ['#F2548B', '#FF5A1F'], starts: at(3, 11, 30), hours: 2.5, area: 'Indiranagar',
+    venue: 'Clay & Co Indiranagar corner studio', meeting: 'Clay & Co pop-up studio, 2nd floor, 12th Main Indiranagar (look for the blue door)',
+    description: 'A calm women-only pottery morning. Hand-building and a little wheel time, chai on the terrace. No icebreaker games: just clay, music and company if you want it.',
+    difficulty: 'easy', bring: 'Old clothes, hair tie', vibes: ['women-only', 'introvert-friendly', 'no-icebreakers', 'beginner-friendly'], incl: ['Clay', 'Firing', 'Apron', 'Chai'], price: 1400, min: 4, max: 8,
+    set: { gender_rule: 'women_only' } });
+  join(wp, females(blr), 3, 'sure', 6); join(wp, females(blr), 1, 'maybe', 14);
+  const wp2 = mkEvent('banjara-clay', { title: 'Slow Sunday Pottery (women-friendly)', category: 'craft', emoji: '🪴', gradient: ['#FFC21A', '#F2548B'], starts: nextDow(0, 16, 0, 3), hours: 2.5, area: 'Jubilee Hills',
+    venue: 'Banjara Clay, Jubilee Hills garden studio', meeting: 'Banjara Clay garden studio, Road No. 36 Jubilee Hills, green gate',
+    description: 'Small batch (max 8), mostly women, relaxed pace. Great for first-timers and anyone who wants to make something without small talk.',
+    difficulty: 'easy', vibes: ['women-friendly', 'introvert-friendly', 'no-icebreakers', 'beginner-friendly'], incl: ['Clay', 'Firing', 'Tea'], price: 1300, min: 4, max: 8 });
+  join(wp2, females(hyd), 2, 'sure', 2); join(wp2, hyd, 1, 'maybe', 9);
+  const iq1 = mkEvent('hyd-heritage-walks', { title: 'Quiet Sketch & Chai Evening', category: 'workshop', emoji: '✏️', gradient: ['#0E8F8A', '#FFC21A'], starts: at(2, 17, 30), hours: 2, area: 'Madhapur',
+    venue: 'Chai Bar, Image Gardens Road', meeting: 'Chai Bar, Image Gardens Road Madhapur, back garden tables', description: 'Sketch what you see, share only if you want to. Pencils and paper provided.',
+    vibes: ['introvert-friendly', 'no-icebreakers', 'beginner-friendly'], incl: ['Paper', 'Pencils', 'Chai'], price: 250, min: 4, max: 10 });
+  join(iq1, hyd, 3, 'sure', 7); join(iq1, hyd, 2, 'maybe', 10);
+  const iq2 = mkEvent('banjara-clay', { title: 'Jigsaw & Filter Coffee Meetup', category: 'games', emoji: '🧩', gradient: ['#7A8B3A', '#FFC21A'], starts: at(4, 11), hours: 2.5, area: 'Banjara Hills',
+    venue: 'Cafe Lumiere, Road 1', meeting: 'Cafe Lumiere, Road No. 1 Banjara Hills, long table by the window', description: 'A shared 1000-piece jigsaw and good coffee. Talk or do not, both are fine.',
+    vibes: ['introvert-friendly', 'no-icebreakers'], price: 0, min: 4, max: 8 });
+  join(iq2, hyd, 2, 'sure', 12); join(iq2, hyd, 1, 'maybe', 14);
+  const md = mkEvent('hyd-heritage-walks', { title: 'Warangal Heritage Weekend (2 days)', category: 'trek', emoji: '🛕', gradient: ['#FF5A1F', '#7A8B3A'], kind: 'multi_day', starts: at(14, 6), ends: at(15, 20), area: 'Secunderabad', coord: { lat: 17.9689, lng: 79.5941 },
+    venue: 'Warangal Fort + Ramappa Temple', meeting: 'Secunderabad Railway Station, main entrance (morning train)', description: 'Two days of forts, stepwells and Ramappa temple. Train out, shared stay in a heritage guesthouse, train back.',
+    difficulty: 'easy', vibes: ['18+', 'introvert-friendly'], incl: ['Train tickets', 'Guesthouse', 'Guide'], excl: ['Meals'], price: 4200, min: 6, max: 12, deadline: iso(at(10, 18)),
+    set: { deposit_mode: 'percent', deposit_amount: 20, deposit_cap: 100000, min_policy: 'extend' } });
+  ctx.run('INSERT INTO event_sessions VALUES (?,?,?,?,?)', uuid(), md.id, 'Day 1: Train + Fort', iso(at(14, 6)), iso(at(14, 21)));
+  ctx.run('INSERT INTO event_sessions VALUES (?,?,?,?,?)', uuid(), md.id, 'Day 2: Ramappa + return', iso(at(15, 7)), iso(at(15, 20)));
+  join(md, hyd, 3, 'sure', 14); join(md, hyd, 2, 'maybe', 18);
+  const seriesId = uuid(), sk1 = nextDow(0, 10, 0, 2);
+  [0, 7, 14].forEach((add, i) => {
+    const se = mkEvent('clay-and-co', { title: 'Indiranagar Sunday Sketch Club', category: 'workshop', emoji: '🎨', gradient: ['#F2548B', '#0E8F8A'], kind: 'recurring_series', starts: new Date(sk1.getTime() + add * DAY), hours: 2, area: 'Indiranagar',
+      venue: 'Brew Room garden', meeting: 'Brew Room, 100ft Road Indiranagar, garden tables', description: `Weekly sketch club, session ${i + 1} of 3. Come to one or all three. No pressure to share your work.`,
+      vibes: ['introvert-friendly', 'no-icebreakers', 'beginner-friendly'], price: 200, min: 4, max: 10, set: { series_id: seriesId, recurring_rule: JSON.stringify({ freq: 'weekly', count: 3 }) } });
+    if (i === 0) { join(se, blr, 3, 'sure', 24); join(se, blr, 1, 'maybe', 27); } else if (i === 1) join(se, blr, 2, 'maybe', 30);
+  });
+
   // follows + one open report
   for (const u of blr.slice(0, 6)) ctx.run('INSERT OR IGNORE INTO host_follows VALUES (?,?,?)', host['clay-and-co'].id, u.id, ctx.nowISO());
   for (const u of blr.slice(6, 10)) ctx.run('INSERT OR IGNORE INTO host_follows VALUES (?,?,?)', host['rohan-trails'].id, u.id, ctx.nowISO());

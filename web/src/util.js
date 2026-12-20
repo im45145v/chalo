@@ -5,6 +5,8 @@ const f = (o, d) => { try { return new Intl.DateTimeFormat('en-IN', { timeZone: 
 export const fmtDay = (d) => f({ weekday: 'short', day: 'numeric', month: 'short' }, d);
 export const fmtTime = (d) => f({ hour: 'numeric', minute: '2-digit', hour12: true }, d).toLowerCase();
 export const fmtWhen = (d) => (d ? `${fmtDay(d)}, ${fmtTime(d)}` : '');
+export const fmtDL = (d) => (d ? `${f({ day: 'numeric', month: 'short' }, d)}, ${fmtTime(d)}` : '');
+export const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
 export const fmtFull = (d) => (d ? `${f({ weekday: 'long', day: 'numeric', month: 'long' }, d)} · ${fmtTime(d)}` : '');
 export function localInputToIso(v) { return v ? new Date(v + ':00+05:30').toISOString() : undefined; }
 export function isoToLocalInput(iso) { const d = new Date(new Date(iso).getTime() + 5.5 * 3600e3); return d.toISOString().slice(0, 16); }
@@ -18,7 +20,7 @@ export const CATS = {
   games: { c: '#0E8F8A', label: 'Games', e: '🎲' }, music: { c: '#8B5CF6', label: 'Music', e: '🎤' }, sports: { c: '#1E7BD8', label: 'Sports', e: '🏃' },
 };
 export const VIBES = ['beginner-friendly', 'introvert-friendly', 'no-icebreakers', 'women-only', '18+'];
-export function share(e) { const u = `${location.origin}/e/${e.slug || e.id}`; return `https://wa.me/?text=${encodeURIComponent(`Chalo, ${e.title} (${fmtWhen(e.starts_at)}). Join me: ${u}`)}`; }
+export function share(e) { const u = `${location.origin}/e/${e.slug || e.id}`; return `https://wa.me/?text=${encodeURIComponent(`Join me on Chalo: ${e.title} (${fmtWhen(e.starts_at)}). ${u}`)}`; }
 export function setTitle(t, desc) {
   document.title = t ? `${t} · Chalo` : 'Chalo - kuch karte hain';
   const set = (p, v) => { let m = document.querySelector(`meta[property="${p}"]`); if (!m) { m = document.createElement('meta'); m.setAttribute('property', p); document.head.appendChild(m); } m.setAttribute('content', v); };
@@ -41,3 +43,40 @@ export const CITIES = {
 };
 
 export const tierName = (t) => { const n = String(t ?? '').match(/\d+/); return n ? `Host level ${n[0]}` : t || ''; };
+
+/** Money split used everywhere: Pay now (deposit, online) · Pay at venue (ticket price). */
+export function moneySplit(e) {
+  const dep = depositPaise(e); const priceP = e?.price_paise || 0;
+  return { now: dep, venue: priceP, free: priceP === 0 && dep === 0 };
+}
+/** Plain-language refund summary from tiers (mirrors the server wording). */
+export function tiersSummary(tiers) {
+  const t = [...(tiers || [])].filter((x) => x && x.hours_before != null).sort((a, b) => b.hours_before - a.hours_before);
+  if (!t.length) return '';
+  const parts = t.map((x, i) => (i === 0 ? `${x.refund_pct}% back until ${x.hours_before}h before` : x.hours_before === 0 ? `${x.refund_pct}% until the plan starts` : `${x.refund_pct}% until ${x.hours_before}h`));
+  const last = t[t.length - 1];
+  if (last.hours_before > 0) parts.push('then 0%');
+  return parts.join(', ');
+}
+export function tiersProblem(tiers) {
+  const t = [...tiers].sort((a, b) => b.hours_before - a.hours_before);
+  for (let i = 0; i < t.length; i++) {
+    if (!(t[i].hours_before >= 0) || !(t[i].refund_pct >= 0 && t[i].refund_pct <= 100)) return 'Hours must be 0 or more and % between 0 and 100.';
+    if (i && t[i].hours_before === t[i - 1].hours_before) return 'Two tiers have the same hours.';
+    if (i && t[i].refund_pct > t[i - 1].refund_pct) return 'Refund % cannot go up as the plan gets closer.';
+  }
+  return '';
+}
+export function eventPhotos(e) { return Array.isArray(e?.photos) ? e.photos.filter(Boolean) : []; }
+export const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
+export const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+export function uniqueNames(list) {
+  const count = {}; (list || []).forEach((m) => { count[m.first_name] = (count[m.first_name] || 0) + 1; });
+  const seen = {};
+  return (list || []).map((m) => {
+    if (count[m.first_name] < 2) return m.first_name;
+    const n = (seen[m.first_name] = (seen[m.first_name] || 0) + 1);
+    const li = m.last_initial || (m.last_name ? m.last_name[0] : '');
+    return li ? `${m.first_name} ${li.toUpperCase()}.` : `${m.first_name} (${String.fromCharCode(64 + n)})`;
+  });
+}

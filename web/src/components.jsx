@@ -1,63 +1,120 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useApp } from './ctx.jsx';
 import { coverVariant } from './assets/covers.js';
 import qrcode from 'qrcode-generator';
 import { Link } from 'react-router-dom';
 import { CatIcon, I } from './icons.jsx';
-import { CATS, initial, avColor, fmtWhen, price, rupees, hasDeposit, depositPaise } from './util.js';
+import { CATS, initial, avColor, fmtWhen, price, rupees, hasDeposit, depositPaise, moneySplit, eventPhotos, uniqueNames } from './util.js';
 
-export function Cover({ cover, cat, big, compact, children, event }) {
+export const photoUrl = (u) => (u && u.startsWith('/uploads/') ? '/api' + u : u);
+const grad = (g) => (Array.isArray(g) && g.length > 1 ? `linear-gradient(135deg,${g[0]},${g[1]})` : typeof g === 'string' && g.includes('gradient') ? g : 'linear-gradient(135deg,#FF5A1F,#FFC21A)');
+
+export function Cover({ cover, cat, big, children, event, noPhoto }) {
+  const { dataSaver, t } = useApp();
   const c = cover || event?.cover || {};
   const category = c.category || cat || event?.category || 'trek';
   const slug = event?.slug || event?.id || event?.title || 'x';
   const title = event?.title || '';
+  const [bad, setBad] = useState(false);
+  const photo = !noPhoto && !dataSaver && !bad ? photoUrl(event?.cover_photo || eventPhotos(event)[event?.cover_photo_index || 0]) : null;
   const svg = useMemo(() => {
+    if (dataSaver || photo) return '';
     const { svg: raw } = coverVariant({ gradient: c.gradient, category, slug, title });
     const vb = big ? '0 40 400 210' : '0 62 400 176';
     return raw.replace(/viewBox="[^"]*"/, `viewBox="${vb}"`).replace(/<svg /, '<svg style="width:100%;height:100%;display:block" ');
-  }, [c.gradient && JSON.stringify(c.gradient), category, slug, title, big]);
+  }, [c.gradient && JSON.stringify(c.gradient), category, slug, title, big, dataSaver, !!photo]);
   const col = CATS[category]?.c || '#FF5A1F';
   return (
-    <div className={'cover' + (big ? ' big' : '')} role="img" aria-label={`${CATS[category]?.label || 'Activity'} illustration`}>
-      <div style={{ position: 'absolute', inset: 0 }} dangerouslySetInnerHTML={{ __html: svg }} />
+    <div className={'cover' + (big ? ' big' : '')} role="img" aria-label={photo ? title || t('cover_photo') : `${CATS[category]?.label || 'Activity'} illustration`} style={dataSaver ? { background: grad(c.gradient) } : undefined}>
+      {photo ? <img className="cphoto" src={photo} alt="" loading="lazy" decoding="async" onError={() => setBad(true)} />
+        : dataSaver ? <span className="em" aria-hidden="true">{c.emoji || CATS[category]?.e}</span>
+        : <div style={{ position: 'absolute', inset: 0 }} dangerouslySetInnerHTML={{ __html: svg }} />}
       <span className="catpill"><span style={{ color: col, display: 'inline-flex' }}><CatIcon cat={category} /></span>{CATS[category]?.label || category}</span>
       {children}
     </div>
   );
 }
 
+/** Photo carousel for event detail. Falls back to the generated cover when there are no photos. */
+export function Gallery({ event, children }) {
+  const { t, dataSaver } = useApp();
+  const photos = eventPhotos(event).map(photoUrl);
+  const [i, setI] = useState(0); const [failed, setFailed] = useState({}); const [saverOk, setSaverOk] = useState(false);
+  const ref = useRef(null);
+  const ok = photos.map((p, k) => (failed[k] ? null : p));
+  const list = photos.map((p, k) => ({ p, k })).filter((x) => !failed[x.k]);
+  const onScroll = useCallback(() => { const el = ref.current; if (el) setI(Math.round(el.scrollLeft / el.clientWidth)); }, []);
+  if (!list.length || (dataSaver && !saverOk)) {
+    return <Cover event={event} big noPhoto>{children}{photos.length > 0 && dataSaver && <button className="btn sm gal-load" onClick={() => setSaverOk(true)}>{t('load_photos', { n: photos.length })}</button>}</Cover>;
+  }
+  const go = (d) => { const el = ref.current; if (el) el.scrollTo({ left: (i + d) * el.clientWidth, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  return (
+    <div className="cover big gal" role="group" aria-roledescription="carousel" aria-label={t('photos_of', { title: event.title })}>
+      <div className="gal-track" ref={ref} onScroll={onScroll}>
+        {list.map(({ p, k }, n) => <img key={p} src={p} alt={t('photo_n', { n: n + 1, total: list.length })} loading={n === 0 ? 'eager' : 'lazy'} decoding="async" fetchpriority={n === 0 ? 'high' : 'low'} onError={() => setFailed((o) => ({ ...o, [k]: 1 }))} />)}
+      </div>
+      {list.length > 1 && <>
+        <button className="gal-nav l" onClick={() => go(-1)} disabled={i <= 0} aria-label={t('prev_photo')}><I.back size={20} /></button>
+        <button className="gal-nav r" onClick={() => go(1)} disabled={i >= list.length - 1} aria-label={t('next_photo')}><I.back size={20} style={{ transform: 'rotate(180deg)' }} /></button>
+        <div className="gal-dots" aria-hidden="true">{list.map((_, n) => <i key={n} className={n === i ? 'on' : ''} />)}</div>
+        <span className="gal-count" aria-live="polite">{i + 1}/{list.length}</span>
+      </>}
+      {children}
+    </div>
+  );
+}
+
 export function Progress({ p, compact, hero }) {
+  const { t } = useApp();
   if (!p) return null;
   const { sure = 0, maybe = 0, min = 0 } = p;
   const dots = Math.max(min, sure + (compact ? 0 : maybe), 1);
   const need = Math.max(0, min - sure);
   return (
     <div className={hero ? 'meter hero-meter' : 'meter'}>
-      <div className="prog" role="img" aria-label={`${sure} of minimum ${min} confirmed${maybe ? `, ${maybe} maybe` : ''}`}>
+      <div className="prog" role="img" aria-label={t('progress_aria', { sure, min, maybe })}>
         {Array.from({ length: Math.min(dots, 14) }).map((_, i) => <span key={i} className={'dot ' + (i < sure ? 'sure' : i < sure + maybe ? 'maybe' : '')} />)}
       </div>
-      <div className="mtxt"><b>{sure} of {min} confirmed</b>{maybe > 0 && <span className="muted"> · {maybe} maybe</span>}{need === 0 && min > 0 && <span className="tag ok" style={{ marginLeft: 6 }}>Plan is on</span>}</div>
+      <div className="mtxt"><b>{t('progress_of', { sure, min })}</b>{maybe > 0 && <span className="muted"> · {t('n_maybe', { n: maybe })}</span>}{need === 0 && min > 0 && <span className="tag ok" style={{ marginLeft: 6 }}>{t('plan_on')}</span>}</div>
     </div>
   );
 }
 
+/** "Pay now ₹300 · Pay at venue ₹1,500", the one money line used everywhere. */
+export function Money({ e, block }) {
+  const { t } = useApp(); const m = moneySplit(e);
+  if (m.free) return <span className="money-line">{t('money_free')}</span>;
+  if (!block) return <span className="money-line">{t('pay_now')} <b>{rupees(m.now)}</b> · {t('pay_venue')} <b>{rupees(m.venue)}</b></span>;
+  return (
+    <div className="money" role="group" aria-label={t('pay_now') + ' ' + rupees(m.now) + ', ' + t('pay_venue') + ' ' + rupees(m.venue)}>
+      <div><span className="tiny muted">{t('pay_now')}</span><b>{rupees(m.now)}</b><span className="tiny">{m.now > 0 ? t('deposit_back') : t('nothing_online')}</span></div>
+      <div><span className="tiny muted">{t('pay_venue')}</span><b>{rupees(m.venue)}</b><span className="tiny">{t('ticket_to_host')}</span></div>
+    </div>
+  );
+}
+
+export const RoleBadge = ({ r }) => (r ? <span className="tag haldi">{r}</span> : null);
+
 export function Pills({ e, skipWomen }) {
+  const { t } = useApp();
   const women = e.gender_rule === 'women_only' || e.vibe_tags?.includes('women-only');
   return (
     <span className="row wrap" style={{ gap: 4 }}>
-      {women && !skipWomen && <span className="tag women">Women only</span>}
-      {e.join_mode === 'approval' && <span className="tag">Host approves</span>}
-      {hasDeposit(e) && <span className="tag warn">Deposit {rupees(depositPaise(e))}</span>}
-      {e.status === 'full' && <span className="tag">Full</span>}
-      {e.status === 'cancelled' && <span className="tag bad">Cancelled</span>}
+      {women && !skipWomen && <span className="tag women">{t('women_only')}</span>}
+      {e.join_mode === 'approval' && <span className="tag">{t('host_approves')}</span>}
+      {hasDeposit(e) && <span className="tag warn">{t('deposit_tag', { amt: rupees(depositPaise(e)) })}</span>}
+      {e.status === 'full' && <span className="tag">{t('full')}</span>}
+      {e.status === 'cancelled' && <span className="tag bad">{t('cancelled')}</span>}
     </span>
   );
 }
 
 export function EventCard({ e }) {
+  const { t } = useApp();
   const women = e.gender_rule === 'women_only';
   return (
     <Link to={`/e/${e.slug || e.id}`} className="card feed" aria-label={e.title}>
-      <Cover event={e}>{women && <span className="stk tag women">Women only</span>}</Cover>
+      <Cover event={e}>{women && <span className="stk tag women">{t('women_only')}</span>}</Cover>
       <div className="cbody">
         <div className="row between" style={{ alignItems: 'flex-start' }}>
           <h3 className="grow">{e.title}</h3>
@@ -74,18 +131,38 @@ export function EventCard({ e }) {
   );
 }
 
-export function Skeleton({ n = 3, h = 230 }) {
-  return <div className="stack" aria-busy="true" aria-label="Loading">{Array.from({ length: n }).map((_, i) => <div key={i} className="sk" style={{ height: h }} />)}</div>;
+export function Skeleton({ n = 3, h = 230, cards }) {
+  const { t } = useApp();
+  if (cards) return <div className="stack" aria-busy="true" aria-label={t('loading')}>{Array.from({ length: n }).map((_, i) => <div key={i} className="sk-card"><div className="sk" style={{ height: 110, borderRadius: 0, border: 0 }} /><div style={{ padding: 12 }}><div className="sk" style={{ height: 18, width: '70%', marginBottom: 8 }} /><div className="sk" style={{ height: 12, width: '45%', marginBottom: 10 }} /><div className="sk" style={{ height: 12, width: '85%' }} /></div></div>)}</div>;
+  return <div className="stack" aria-busy="true" aria-label={t('loading')}>{Array.from({ length: n }).map((_, i) => <div key={i} className="sk" style={{ height: h }} />)}</div>;
+}
+export function DetailSkeleton() {
+  const { t } = useApp();
+  return <div aria-busy="true" aria-label={t('loading')}><div className="sk" style={{ height: 190, borderRadius: 0 }} /><div className="page notabs" style={{ paddingTop: 12 }}><div className="sk" style={{ height: 30, width: '80%', marginBottom: 10 }} /><div className="sk" style={{ height: 14, width: '55%', marginBottom: 16 }} /><div className="sk" style={{ height: 84, marginBottom: 12 }} /><div className="facts"><div className="sk" style={{ height: 58 }} /><div className="sk" style={{ height: 58 }} /><div className="sk" style={{ height: 58 }} /><div className="sk" style={{ height: 58 }} /></div></div></div>;
 }
 
 export function Sheet({ onClose, title, children }) {
-  useEffect(() => { const k = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
+  const { t } = useApp();
+  const ref = useRef(null);
+  useEffect(() => {
+    const prev = document.activeElement; const el = ref.current;
+    const first = el?.querySelector('input,textarea,select,button.btn,a[href]'); (first || el)?.focus?.({ preventScroll: true });
+    const k = (e) => {
+      if (e.key === 'Escape') return onClose();
+      if (e.key !== 'Tab' || !el) return;
+      const f = [...el.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])')].filter((x) => x.offsetParent !== null);
+      if (!f.length) return; const a = f[0], z = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+    };
+    window.addEventListener('keydown', k);
+    return () => { window.removeEventListener('keydown', k); prev?.focus?.({ preventScroll: true }); };
+  }, [onClose]);
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="grab" />
-        <div className="row between" style={{ marginBottom: 10 }}><h2>{title}</h2><button className="back" style={{ marginRight: -10 }} onClick={onClose} aria-label="Close"><I.x /></button></div>
+      <div className="scrim" onClick={onClose} aria-hidden="true" />
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}>
+        <div className="grab" aria-hidden="true" />
+        <div className="row between" style={{ marginBottom: 10 }}><h2>{title}</h2><button className="back" style={{ marginRight: -10 }} onClick={onClose} aria-label={t('close')}><I.x /></button></div>
         {children}
       </div>
     </>
@@ -107,12 +184,13 @@ export function GenderBar({ roster, split }) {
 }
 
 export function Avatars({ roster }) {
+  const names = uniqueNames(roster);
   return (
     <div className="avs">
       {(roster || []).map((r, i) => (
-        <div className="av" key={i} title={r.first_name}>
+        <div className="av" key={r.id || i} title={names[i] + (r.state === 'maybe' ? ' (maybe)' : '')}>
           <b className={r.state === 'maybe' ? 'maybe' : ''} style={{ background: r.avatar?.color ? r.avatar.color + 'cc' : avColor(r.first_name) }}>{r.avatar?.emoji || initial(r.first_name)}{r.verified && <span className="vt"><I.tick size={9} /></span>}</b>
-          {r.first_name}
+          {names[i]}{r.state === 'maybe' && <span className="sr"> (maybe)</span>}
         </div>
       ))}
     </div>

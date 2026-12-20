@@ -24,10 +24,12 @@ export function pollView(ctx, pollId, userId) {
     my_vote: mine ? mine.option_id : null, total_votes: votes.reduce((a, v) => a + v.n, 0) };
 }
 
+export const roleBadge = (role) => (role === 'host' ? 'Host' : role === 'cohost' ? 'Co-host' : null);
+
 export function msgView(ctx, m, viewerId, roles) {
   const u = m.user_id ? getUser(ctx, m.user_id) : null;
   return { id: m.id, seq: m.seq, room_id: m.room_id, type: m.type, body: m.body, client_msg_id: m.client_msg_id, masked: !!m.masked, created_at: m.created_at,
-    user: u ? { ...publicUser(u), role: roles.get(u.id) || 'member' } : null, poll: m.poll_id ? pollView(ctx, m.poll_id, viewerId) : undefined };
+    user: u ? { ...publicUser(u), role: roles.get(u.id) || 'member', role_badge: roleBadge(roles.get(u.id)) } : null, poll: m.poll_id ? pollView(ctx, m.poll_id, viewerId) : undefined };
 }
 const rolesOf = (ctx, roomId) => new Map(ctx.all('SELECT user_id, role FROM chat_memberships WHERE room_id=?', roomId).map((r) => [r.user_id, r.role]));
 
@@ -162,7 +164,8 @@ export function roomDetail(ctx, roomId, user) {
   const ev = getEvent(ctx, room.event_id);
   const roles = rolesOf(ctx, roomId);
   const members = ctx.all(`SELECT u.*, cm.role FROM chat_memberships cm JOIN users u ON u.id=cm.user_id WHERE cm.room_id=? AND cm.removed=0 ORDER BY cm.joined_at`, roomId)
-    .map((u) => ({ ...publicUser(u), role: u.role }));
+    .map((u) => ({ ...publicUser(u), role: u.role, role_badge: roleBadge(u.role) }))
+    .sort((a, b) => ({ Host: 0, 'Co-host': 1 }[a.role_badge] ?? 2) - ({ Host: 0, 'Co-host': 1 }[b.role_badge] ?? 2));
   const pinned = room.pinned_message_id ? ctx.get('SELECT * FROM messages WHERE id=?', room.pinned_message_id) : null;
   return { ...roomSummary(ctx, room, user), members,
     pinned: pinned ? msgView(ctx, pinned, user.id, roles) : null,

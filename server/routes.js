@@ -504,6 +504,14 @@ export function buildRouter(ctx) {
   }));
   dev.post('/event/:id/run-deadline', h((req) => { const ev = resolveEvent(req.params.id); if (ev.decision_deadline > ctx.nowISO()) ctx.run('UPDATE events SET decision_deadline=? WHERE id=?', new Date(ctx.nowMs() - 1000).toISOString(), ev.id); const sweep = L.sweep(ctx); return { status: L.getEvent(ctx, ev.id).status, sweep, progress: S.progress(ctx, L.getEvent(ctx, ev.id)) }; }));
   dev.post('/event/:id/complete', h((req) => { const ev = resolveEvent(req.params.id); L.completeEvent(ctx, ev.id, { actor: 'dev' }); return { status: L.getEvent(ctx, ev.id).status }; }));
+  dev.get('/outbox', h((req) => {
+    const lim = Math.min(500, parseInt(req.query.limit, 10) || 100), conds = [], vals = [];
+    if (req.query.user_id) { conds.push('user_id=?'); vals.push(String(req.query.user_id)); }
+    if (req.query.template_id) { conds.push('template_id=?'); vals.push(String(req.query.template_id)); }
+    if (req.query.channel) { conds.push('channel=?'); vals.push(String(req.query.channel)); }
+    const rows = ctx.all(`SELECT * FROM outbound_messages ${conds.length ? 'WHERE ' + conds.join(' AND ') : ''} ORDER BY created_at DESC, rowid DESC LIMIT ?`, ...vals, lim);
+    return { messages: rows.map((m) => ({ id: m.id, user_id: m.user_id, channel: m.channel, template_id: m.template_id, status: m.status, vars: jparse(m.vars, null), to_masked: m.to_phone ? m.to_phone.slice(0, 3) + ' •••••• ' + m.to_phone.slice(-2) : null, notification_id: m.notification_id, created_at: m.created_at })), count: rows.length };
+  }));
   dev.post('/reset', h(() => { seedAll(ctx, { reset: true }); ctx.otp.reset(); return { ok: true, now: ctx.nowISO() }; }));
   dev.get('/demo-accounts', h(() => ({ otp: ctx.otpCode, accounts: ctx.all(`SELECT u.phone, u.name, u.is_admin, h.handle host_handle, u.city_id FROM users u LEFT JOIN hosts h ON h.user_id=u.id WHERE u.demo=1 ORDER BY u.is_admin DESC, h.handle IS NULL, u.phone`).map((a) => ({ phone: a.phone.slice(3), name: a.name, role: a.is_admin ? 'admin' : a.host_handle ? 'host' : 'user', host_handle: a.host_handle, city_id: a.city_id })) })));
   dev.post('/login-as', h((req) => { const d = String(req.body?.phone || '').replace(/\D/g, '').slice(-10); const u = ctx.get('SELECT * FROM users WHERE phone=? AND demo=1', '+91' + d); if (!u) throw err(404, 'NOT_FOUND', 'No demo user with that phone'); return { token: tokenFor(u.id), user: meOut(u) }; }));

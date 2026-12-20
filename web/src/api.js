@@ -26,3 +26,40 @@ export const post = (p, body) => api(p, { method: 'POST', body: body || {} });
 export const patch = (p, body) => api(p, { method: 'PATCH', body });
 export const del = (p) => api(p, { method: 'DELETE' });
 export const arr = (d, k) => (Array.isArray(d) ? d : d?.[k] || d?.items || d?.data || []);
+
+/** Raw-body upload with progress (XHR). Resolves with parsed JSON; rejects with ApiError. */
+export function upload(path, blob, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api' + path);
+    x.setRequestHeader('Content-Type', blob.type || 'image/jpeg');
+    const t = getToken(); if (t) x.setRequestHeader('Authorization', 'Bearer ' + t);
+    x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+    x.onerror = () => reject(new ApiError('network', 'No internet. We will retry when you are back online.', 0));
+    x.ontimeout = x.onerror; x.timeout = 60000;
+    x.onload = () => {
+      let d = null; try { d = JSON.parse(x.responseText); } catch {}
+      if (x.status >= 200 && x.status < 300) resolve(d);
+      else reject(new ApiError(d?.error?.code || 'error', d?.error?.message || 'Upload failed', x.status));
+    };
+    x.send(blob);
+  });
+}
+
+/** Authenticated download (e.g. CSV) saved as a file. */
+export async function download(path, filename) {
+  const h = {}; const t = getToken(); if (t) h.Authorization = 'Bearer ' + t;
+  let res; try { res = await fetch('/api' + path, { headers: h }); } catch { throw new ApiError('network', 'No internet.', 0); }
+  if (!res.ok) { let d = null; try { d = await res.json(); } catch {} throw new ApiError(d?.error?.code || 'error', d?.error?.message || 'Download failed', res.status); }
+  const b = await res.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/** Stale-while-revalidate GET: calls onData(cached) immediately if present, then onData(fresh). Returns promise of fresh. */
+export async function swr(path, params, key, onData, { skipCache } = {}) {
+  const ck = 'chalo_c_' + key;
+  if (!skipCache) { try { const c = JSON.parse(localStorage.getItem(ck) || 'null'); if (c) onData(c, true); } catch {} }
+  const d = await get(path, params);
+  try { localStorage.setItem(ck, JSON.stringify(d)); } catch {}
+  onData(d, false);
+  return d;
+}

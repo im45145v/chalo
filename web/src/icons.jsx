@@ -22,6 +22,16 @@ export const I = {
   flag: (p) => <S {...p}><path d="M5 21V4M5 5h12l-2 4 2 4H5" /></S>,
   bell: (p) => <S {...p}><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z" /><path d="M10 21h4" /></S>,
   bookmark: (p) => <S {...p}><path d="M6 3h12v18l-6-4.5L6 21z" /></S>,
+  arrow: (p) => <S {...p}><path d="M5 12h14M13 6l6 6-6 6" /></S>,
+  qr: (p) => <S {...p}><rect x="4" y="4" width="6" height="6" /><rect x="14" y="4" width="6" height="6" /><rect x="4" y="14" width="6" height="6" /><path d="M14 14h2v2h-2zM18 14h2v6h-4M14 18v2" /></S>,
+  camera: (p) => <S {...p}><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></S>,
+  download: (p) => <S {...p}><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></S>,
+  phone: (p) => <S {...p}><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z" /></S>,
+  up: (p) => <S {...p}><path d="M6 15l6-6 6 6" /></S>,
+  down: (p) => <S {...p}><path d="M6 9l6 6 6-6" /></S>,
+  trash: (p) => <S {...p}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></S>,
+  image: (p) => <S {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="M4 18l5-5 4 4 3-3 4 4" /></S>,
+  edit: (p) => <S {...p}><path d="M4 20l1-4L16 5l3 3L8 19z" /></S>,
   nav: (p) => <S {...p}><path d="M12 3 19 20 12 16 5 20z" /></S>,
 };
 export const CatIcon = ({ cat, size = 16 }) => {

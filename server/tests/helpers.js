@@ -28,8 +28,8 @@ export function mkEvent(ctx, host, o = {}) {
 export function paid(ctx, out, outcome = 'success') {
   return L.handleWebhook(ctx, { idempotency_key: 'k:' + out.paymentOrder.order_id + outcome, order_id: out.paymentOrder.order_id, outcome });
 }
-export async function server(ctx) {
-  const app = createApp(ctx); const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+export async function server(ctx, opts = { rateLimit: false }) {
+  const app = createApp(ctx, opts); const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
   const base = `http://localhost:${srv.address().port}/api`;
   const api = async (method, path, body, token, headers = {}) => {
     const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
