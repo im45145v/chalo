@@ -8,7 +8,7 @@
   "scripts": {
     "start": "DEV_TOOLS=${DEV_TOOLS:-1} node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "DEV_TOOLS=${DEV_TOOLS:-1} node --disable-warning=ExperimentalWarning --watch server/index.js",
-    "test": "node --disable-warning=ExperimentalWarning --test --test-force-exit server/tests/*.test.js",
+    "test": "node --disable-warning=ExperimentalWarning --test server/tests/*.test.js",
     "seed": "node --disable-warning=ExperimentalWarning server/seed-cli.js",
     "build": "if [ -d web ]; then cd web && npm install --no-audit --no-fund && npm run build; else echo 'no web/ yet, skipping'; fi"
   },
