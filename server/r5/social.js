@@ -1,6 +1,7 @@
 // Chai on us (private thanks), plan memories + shared album, host followers summary and same-again broadcast.
 import { err, uuid, firstName, jparse, maskField } from '../util.js';
 import * as L from '../lifecycle.js';
+import { broadcastState } from './derive.js';
 import { saveUpload, deleteFile } from '../uploads.js';
 
 export const STICKERS = { chai: 'a chai', haldi: 'a pinch of haldi', rangoli: 'a rangoli' };
@@ -143,8 +144,8 @@ export function followersSummary(ctx, host) {
     regular_first_names: regs.map((x) => ({ first_name: firstName(x.name), events_attended: x.att })).sort((a, b) => b.events_attended - a.events_attended).slice(0, 50) };
 }
 export function sameAgain(ctx, host, ev, { early_access = false } = {}) {
-  if (!['published', 'confirmed'].includes(ev.status)) throw err(409, 'EVENT_NOT_OPEN', 'Broadcast an open plan (published and not yet full)');
-  if (ev.starts_at <= ctx.nowISO()) throw err(409, 'EVENT_STARTED', 'This plan already started');
+  const bs = broadcastState(ctx, ev);
+  if (!bs.can) throw err(bs.code === 'BROADCAST_LIMIT' && /per day/.test(bs.message) ? 429 : 409, bs.code, bs.message, { can_broadcast: false });
   return L.tx(ctx, () => {
     if (ctx.get(`SELECT 1 x FROM event_nudges WHERE event_id=? AND kind='same_again'`, ev.id)) throw err(409, 'BROADCAST_LIMIT', 'You already sent this broadcast (one per plan).');
     if (ctx.get(`SELECT 1 x FROM event_nudges n JOIN events e ON e.id=n.event_id WHERE e.host_id=? AND n.kind='same_again' AND n.sent_at>?`, host.id, new Date(ctx.nowMs() - 24 * 3600000).toISOString())) throw err(429, 'BROADCAST_LIMIT', 'You can send one same-again broadcast per day.');

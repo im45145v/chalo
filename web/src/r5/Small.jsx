@@ -11,7 +11,7 @@ import { lsGet, lsSet } from '../util.js';
 export default function Shelves({ city, current, onPick }) {
   const { t } = useApp(); const [d, setD] = useState(null);
   useEffect(() => { let off = false; safeGet('/shelves', { city, include_empty: 1 }).then((x) => !off && setD(x)).catch(() => {}); return () => { off = true; }; }, [city]);
-  const list = (d?.shelves || []).filter((s) => s.status === 'active' || (s.status === 'upcoming' && (s.weeks_away ?? 9) <= 6));
+  const list = (d?.shelves || []).filter((s) => (s.status === 'active' || (s.status === 'upcoming' && (s.weeks_away ?? 9) <= 6)) && ((s.events || []).length > 0 || current === s.slug));
   if (!list.length) return null;
   return (
     <section aria-label={t('shelves_h')} style={{ margin: '4px 0 10px' }}>
@@ -19,7 +19,7 @@ export default function Shelves({ city, current, onPick }) {
         const on = current === s.slug; const n = (s.events || []).length;
         return <button key={s.slug} className={'shelf' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onPick(on ? '' : s.slug)}>
           <b>{s.name}</b>
-          <span className="small">{s.status === 'upcoming' ? t('shelf_in_weeks', { n: s.weeks_away }) : t('shelf_n_plans', { n })}{s.approx ? ` · ${t('shelf_approx')}` : ''}</span>
+          <span className="small">{s.status === 'upcoming' ? `${t('shelf_in_weeks', { n: s.weeks_away })} · ` : ''}{t(n === 1 ? 'shelf_n_plan' : 'shelf_n_plans', { n })}{s.approx ? ` · ${t('shelf_approx')}` : ''}</span>
         </button>; })}</div></div>
     </section>
   );

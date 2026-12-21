@@ -15,6 +15,7 @@ import { availableLocales, isSupportedLocale, normalizeLocale } from '../shared/
 import { nextAction } from './plans.js';
 import { mountRound3 } from './routes_r3.js';
 import { mountRound5 } from './r5/index.js';
+import { mountRound6, requireNote } from './r6.js';
 import './r5/hooks.js';
 import * as INV from './r5/invites.js';
 import { attendeeReliability, womenHosted } from './r5/derive.js';
@@ -303,16 +304,18 @@ export function buildRouter(ctx) {
   }));
 
   // ---- registration
+  // women-only plans: tell the joiner their (self-declared) gender is not verified, so the host will see a flag
+  const genderHint = (u, ev) => (ev.gender_rule === 'women_only' ? { gender_verified: !!L.getUser(ctx, u.id).gender_verified, ...(L.getUser(ctx, u.id).gender_verified ? {} : { gender_hint: 'Your gender is self-declared and not verified yet. The host may see this on a women-only plan.' }) } : {});
   r.post('/events/:id/interest', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id), b = req.body || {};
     const out = L.registerInterest(ctx, u, ev.id, { state: b.state || 'maybe', seats: b.seats, answers: b.answers && typeof b.answers === 'object' ? b.answers : null, buddy_opt_in: !!b.buddy_opt_in, shareToken: tokenOf(req) });
     const invite = inviteTokenOf(req) ? INV.applyInvite(ctx, u, ev, inviteTokenOf(req)) : undefined;
-    return { ...out, registration: S.regView(ctx, L.getReg(ctx, out.registration.id), ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)), ...(invite ? { invite } : {}) };
+    return { ...out, registration: S.regView(ctx, L.getReg(ctx, out.registration.id), ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)), ...(invite ? { invite } : {}), ...genderHint(u, ev) };
   }));
   r.post('/events/:id/confirm', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id);
     const out = L.confirmRegistration(ctx, u, ev.id, { shareToken: tokenOf(req) });
-    return { ...out, registration: S.regView(ctx, out.registration, ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)) };
+    return { ...out, registration: S.regView(ctx, out.registration, ev), progress: S.progress(ctx, L.getEvent(ctx, ev.id)), ...genderHint(u, ev) };
   }));
   r.post('/events/:id/cancel', h((req) => {
     const u = need(req), ev = resolveEvent(req.params.id);
@@ -447,7 +450,7 @@ export function buildRouter(ctx) {
   r.get('/host/events', h((req) => {
     const ho = needHost(req);
     const rows = ctx.all(`SELECT * FROM events WHERE host_id=? OR id IN (SELECT event_id FROM event_cohosts WHERE user_id=?) ORDER BY starts_at ASC, created_at ASC`, ho.id, req.user.id);
-    return { events: rows.map((e) => { const c = L.counts(ctx, e.id); return { ...S.eventCard(ctx, e, req.user), pending_approvals: c.pending, sure: c.sure, maybe: c.maybe, waitlist: c.waitlist, share_token: e.share_token, deposit_held_paise: ctx.get(`SELECT COALESCE(SUM(amount_paise-refunded_paise-forfeited_paise),0) s FROM payments WHERE event_id=? AND status='captured'`, e.id).s }; }) };
+    return { events: rows.map((e) => { const c = L.counts(ctx, e.id); return { ...S.eventCard(ctx, e, req.user), pending_approvals: c.pending, sure: c.sure, maybe: c.maybe, waitlist: c.waitlist, min_seats: e.min_seats, max_seats: e.max_seats, decision_deadline: e.decision_deadline, can_broadcast: S.broadcastOk(ctx, e), share_token: e.share_token, deposit_held_paise: ctx.get(`SELECT COALESCE(SUM(amount_paise-refunded_paise-forfeited_paise),0) s FROM payments WHERE event_id=? AND status='captured'`, e.id).s }; }) };
   }));
   r.patch('/host/events/:id', h((req) => { const ev = staffEvent(req, true); const out = E.updateEvent(ctx, ev, req.body || {}); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings, ignored_fields: out.ignored_fields }; }));
   r.post('/host/events/:id/publish', h((req) => { const ev = staffEvent(req, true); const out = E.publishEvent(ctx, ev, req.user.id, { early_access_hours: req.body?.early_access_hours }); return { event: S.eventDetail(ctx, out.event, req.user), warnings: out.warnings }; }));
@@ -464,8 +467,8 @@ export function buildRouter(ctx) {
   r.post('/cohost-invites/:id/decline', h((req) => CH.declineInvite(ctx, need(req), req.params.id)));
   r.get('/host/events/:id/roster', h((req) => {
     const ev = staffEvent(req);
-    const rows = ctx.all(`SELECT r.*, u.name, u.gender, u.avatar, u.verified FROM registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.created_at`, ev.id);
-    const mk = (x) => ({ registration_id: x.id, user_id: x.user_id, first_name: firstName(x.name), avatar: jparse(x.avatar, null), verified: !!x.verified, gender: x.gender, state: x.state, seats: x.seats,
+    const rows = ctx.all(`SELECT r.*, u.name, u.gender, u.avatar, u.verified, u.gender_verified FROM registrations r JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.created_at`, ev.id);
+    const mk = (x) => ({ ...(ev.gender_rule === 'women_only' ? { unverified_gender: !x.gender_verified } : {}), registration_id: x.id, user_id: x.user_id, first_name: firstName(x.name), avatar: jparse(x.avatar, null), verified: !!x.verified, gender: x.gender, state: x.state, seats: x.seats,
       answers: jparse(x.answers, {}), deposit_held_paise: pay.heldForReg(ctx, x.id), checked_in_at: x.checked_in_at, qr_token: undefined, waitlist_at: x.waitlist_at, claim_expires_at: x.claim_expires_at, buddy_opt_in: !!x.buddy_opt_in, ...(ev.join_mode === 'approval' ? { attendee_reliability: attendeeReliability(ctx, x.user_id) } : {}) });
     const all = rows.map(mk);
     const G = { sure: all.filter((x) => ['sure', 'attended'].includes(x.state)).sort((a, b) => (b.state === 'attended') - (a.state === 'attended')), maybe: all.filter((x) => x.state === 'maybe'),
@@ -496,6 +499,7 @@ export function buildRouter(ctx) {
   r.post('/host/registrations/:id/reject', h((req) => ({ registration: L.approveRegistration(ctx, need(req), req.params.id, false) })));
   mountRound3(r, { ctx, h, need, needHost, staffEvent, resolveEvent });
   mountRound5(r, { ctx, h, need, needHost, needAdmin, staffEvent, resolveEvent, hostOf, tokenOf });
+  mountRound6(r, { ctx, h, need, needHost, needAdmin });
 
   // ---- safety
   r.post('/reports', h((req) => {
@@ -543,9 +547,10 @@ export function buildRouter(ctx) {
     const a = needAdmin(req), rep = ctx.get('SELECT * FROM reports WHERE id=?', req.params.id); if (!rep) throw err(404, 'NOT_FOUND', 'Report not found');
     if (rep.status !== 'open') throw err(409, 'ALREADY_RESOLVED', 'This report has already been resolved');
     const action = req.body?.action; if (!['dismiss', 'warn', 'cancel_event'].includes(action)) throw err(400, 'VALIDATION', 'action dismiss|warn|cancel_event');
+    const note = action === 'dismiss' && !(typeof req.body?.note === 'string' && req.body.note.trim()) ? null : requireNote(req.body?.note);
     if (action === 'cancel_event' && rep.target_type === 'event') L.cancelEvent(ctx, rep.target_id, { reason: 'admin_action', byHost: true, actor: a.id });
-    ctx.run(`UPDATE reports SET status='resolved', resolution=?, resolved_at=? WHERE id=?`, action + (req.body?.note ? ': ' + String(req.body.note).slice(0, 300) : ''), ctx.nowISO(), rep.id);
-    L.audit(ctx, a.id, 'report.resolve', 'report', rep.id, { action });
+    ctx.run(`UPDATE reports SET status='resolved', resolution=?, resolved_at=? WHERE id=?`, action + (note ? ': ' + note : ''), ctx.nowISO(), rep.id);
+    L.audit(ctx, a.id, 'report.resolve', 'report', rep.id, { action, note, target_type: rep.target_type, target_id: rep.target_id });
     return { ok: true };
   }));
   r.get('/admin/attendance-claims', h((req) => {
@@ -574,7 +579,8 @@ export function buildRouter(ctx) {
   r.post('/admin/hosts/:id/verify', h((req) => {
     const a = needAdmin(req); const ho = ctx.get('SELECT * FROM hosts WHERE id=? OR handle=?', req.params.id, req.params.id); if (!ho) throw err(404, 'NOT_FOUND', 'Host not found');
     const v = req.body?.verified !== false, tier = req.body?.tier || (v ? 'T1' : 'T0'); if (!['T0', 'T1', 'T2'].includes(tier)) throw err(400, 'VALIDATION', 'tier T0|T1|T2');
-    ctx.run('UPDATE hosts SET verified=?, tier=? WHERE id=?', v ? 1 : 0, tier, ho.id); L.audit(ctx, a.id, 'host.verify', 'host', ho.id, { v, tier });
+    const note = requireNote(req.body?.note);
+    ctx.run('UPDATE hosts SET verified=?, tier=? WHERE id=?', v ? 1 : 0, tier, ho.id); L.audit(ctx, a.id, 'host.verify', 'host', ho.id, { v, tier, note });
     return { host: S.hostSummary(ctx, ho.id) };
   }));
 

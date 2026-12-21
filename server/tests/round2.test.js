@@ -265,7 +265,7 @@ test('S3 chat can_post, polls permissions, reports rules, resolved reports', asy
   ctx.advance(25);
   assert.equal((await s.api('POST', '/reports', { target_type: 'message', target_id: m.body.message.id, reason: 'again' }, tb)).status, 200);
   assert.equal((await s.api('POST', `/admin/reports/${rep.body.id}/resolve`, { action: 'dismiss' }, tadmin)).status, 200);
-  assert.equal((await s.api('POST', `/admin/reports/${rep.body.id}/resolve`, { action: 'warn' }, tadmin)).body.error.code, 'ALREADY_RESOLVED');
+  assert.equal((await s.api('POST', `/admin/reports/${rep.body.id}/resolve`, { action: 'warn', note: 'n' }, tadmin)).body.error.code, 'ALREADY_RESOLVED');
   s.close();
 });
 

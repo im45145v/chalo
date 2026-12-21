@@ -117,11 +117,14 @@ CREATE TABLE IF NOT EXISTS thanks(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, f
 CREATE TABLE IF NOT EXISTS album_photos(id TEXT PRIMARY KEY, event_id TEXT NOT NULL, user_id TEXT NOT NULL, url TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, appealed INTEGER NOT NULL DEFAULT 0, restored_at TEXT);
 CREATE TABLE IF NOT EXISTS album_reports(photo_id TEXT NOT NULL, reporter_id TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL, PRIMARY KEY(photo_id, reporter_id));
 CREATE TABLE IF NOT EXISTS translations(source_hash TEXT NOT NULL, lang TEXT NOT NULL, text TEXT NOT NULL, provider TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(source_hash, lang));
+CREATE TABLE IF NOT EXISTS verification_requests(id TEXT PRIMARY KEY, host_id TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+  tier TEXT, decision_note TEXT, decided_by TEXT, created_at TEXT NOT NULL, decided_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_vreq ON verification_requests(status, created_at);
 CREATE TABLE IF NOT EXISTS sim_clock(id INTEGER PRIMARY KEY CHECK(id=1), offset_ms INTEGER NOT NULL DEFAULT 0);
 INSERT OR IGNORE INTO sim_clock(id, offset_ms) VALUES (1, 0);
 `;
 
-const TABLES = ['cities','users','sessions','hosts','host_members','host_follows','events','event_sessions','event_cohosts','registrations','payments','webhook_events','ledger_entries','refunds','payouts','chat_rooms','chat_memberships','messages','polls','poll_options','poll_votes','reviews','reports','blocks','media','notifications','would_meet_again','audit_log','outbound_messages','event_nudges','trusted_contacts','share_links','cohost_invites','attendance_claims','invites','plan_requests','plan_request_plusones','plan_request_reports','event_series','series_holds','event_priority','event_templates','crews','crew_members','communities','community_members','thanks','album_photos','album_reports','translations','sim_clock'];
+const TABLES = ['cities','users','sessions','hosts','host_members','host_follows','events','event_sessions','event_cohosts','registrations','payments','webhook_events','ledger_entries','refunds','payouts','chat_rooms','chat_memberships','messages','polls','poll_options','poll_votes','reviews','reports','blocks','media','notifications','would_meet_again','audit_log','outbound_messages','event_nudges','trusted_contacts','share_links','cohost_invites','attendance_claims','invites','plan_requests','plan_request_plusones','plan_request_reports','event_series','series_holds','event_priority','event_templates','crews','crew_members','communities','community_members','thanks','album_photos','album_reports','translations','verification_requests','sim_clock'];
 
 function migrate(db) {
   // lightweight migrations for DB files created by older versions
@@ -139,6 +142,7 @@ function migrate(db) {
   addCol('media', 'bytes', 'INTEGER NOT NULL DEFAULT 0');
   for (const [c, d] of [['duration_min', 'INTEGER'], ['micro_plan', 'INTEGER NOT NULL DEFAULT 0'], ['office_zone', 'TEXT'], ['collection', 'TEXT'], ['community_ids', 'TEXT'], ['early_access_until', 'TEXT'],
     ['priority_until', 'TEXT'], ['priority_from_event_id', 'TEXT'], ['series_index', 'INTEGER'], ['auto_publish_at', 'TEXT'], ['series_state', 'TEXT'], ['source_request_id', 'TEXT'], ['risk_flags', 'TEXT'], ['risk_dismissed', 'INTEGER NOT NULL DEFAULT 0']]) addCol('events', c, d);
+  addCol('registrations', 'pass_code', 'TEXT');
   addCol('registrations', 'invited_by', 'TEXT'); addCol('registrations', 'pair_id', 'TEXT');
   addCol('host_follows', 'broadcasts', 'INTEGER NOT NULL DEFAULT 1'); addCol('host_follows', 'first_look', 'INTEGER NOT NULL DEFAULT 1');
   addCol('chat_rooms', 'crew_id', 'TEXT');

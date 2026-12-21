@@ -5,7 +5,7 @@ import qrcode from 'qrcode-generator';
 import { Link } from 'react-router-dom';
 import { CatIcon, I } from './icons.jsx';
 import { SeasonOverlay } from './seasons.jsx';
-import { CATS, initial, avColor, fmtWhen, price, rupees, hasDeposit, depositPaise, moneySplit, eventPhotos, uniqueNames, fmtKm, statusLabel } from './util.js';
+import { catL, progOf, CATS, initial, avColor, fmtWhen, price, rupees, hasDeposit, depositPaise, moneySplit, eventPhotos, uniqueNames, fmtKm, statusLabel } from './util.js';
 
 export const photoUrl = (u) => (u && u.startsWith('/uploads/') ? '/api' + u : u);
 const grad = (g, cat) => { const [a, b] = safeGradient(g, cat); return `linear-gradient(135deg,${a},${b})`; };
@@ -31,7 +31,7 @@ export function Cover({ cover, cat, big, children, event, noPhoto }) {
       {photo ? <img className="cphoto" src={photo} alt="" loading="lazy" decoding="async" onError={() => setBad(true)} />
         : dataSaver ? <span className="em" aria-hidden="true">{c.emoji || CATS[category]?.e}</span>
         : <div style={{ position: 'absolute', inset: 0 }} dangerouslySetInnerHTML={{ __html: svg }} />}
-      <span className="catpill"><span style={{ color: col, display: 'inline-flex' }}><CatIcon cat={category} /></span>{CATS[category]?.label || category}</span>
+      <span className="catpill"><span style={{ color: col, display: 'inline-flex' }}><CatIcon cat={category} /></span>{CATS[category] ? catL(t, category) : category}</span>
       {event?.season && event.season !== 'none' && !dataSaver && <SeasonOverlay season={event.season} />}
       {children}
     </div>
@@ -67,18 +67,21 @@ export function Gallery({ event, children }) {
   );
 }
 
-export function Progress({ p, compact, hero, stamp, noText }) {
+export function Progress({ p, compact, hero, stamp, noText, showMax }) {
   const { t } = useApp();
   if (!p) return null;
-  const { sure = 0, maybe = 0, min = 0 } = p;
-  const dots = Math.max(min, sure + (compact ? 0 : maybe), 1);
+  const { sure = 0, maybe = 0, min = 0, max = 0 } = p;
+  const full = min > 0 && sure >= min;
+  let dots = full ? sure : Math.max(min, sure + (compact ? 0 : maybe), 1);
+  if (max > 0) dots = Math.min(dots, max);
   const need = Math.max(0, min - sure);
+  const full_ = max > 0 && sure >= max;
   return (
     <div className={hero ? 'meter hero-meter' : 'meter'}>
-      <div className="prog" role="img" aria-label={t('progress_aria', { sure, min, maybe })}>
+      <div className="prog" role="img" aria-label={t('progress_aria2', { sure, min, maybe })}>
         {Array.from({ length: Math.min(dots, 14) }).map((_, i) => <span key={i} className={'dot ' + (i < sure ? 'sure' : i < sure + maybe ? 'maybe' : '') + (stamp && i === sure - 1 ? ' stamp' : '')} />)}
       </div>
-      {!noText && <div className="mtxt"><b>{t('progress_of', { sure, min })}</b>{maybe > 0 && <span className="muted"> · {t('n_maybe', { n: maybe })}</span>}{need === 0 && min > 0 && <span className="tag ok" style={{ marginLeft: 6 }}>{t('plan_on')}</span>}</div>}
+      {!noText && <div className="mtxt"><b>{full ? t('progress_in_full', { sure }) : t('progress_in', { sure, min })}</b>{showMax && max > 0 && <span className="muted"> · {t('progress_max', { max })}</span>}{maybe > 0 && <span className="muted"> · {t('n_maybe', { n: maybe })}</span>}{!full_ && full && <span className="tag ok" style={{ marginLeft: 6 }}>{t('plan_on')}</span>}</div>}
     </div>
   );
 }
@@ -132,13 +135,13 @@ export function EventCard({ e }) {
       <div className="cbody">
         <div className="row between" style={{ alignItems: 'flex-start' }}>
           <h3 className="grow">{e.title}</h3>
-          <b className="pr">{price(e)}</b>
+          <b className="pr">{price(e, t)}</b>
         </div>
         <div className="small muted row wrap" style={{ gap: 10 }}>
           <span>{fmtWhen(e.starts_at)}</span>
           <span className="row" style={{ gap: 2 }}><I.pin size={14} />{e.area}{e.distance_km != null && <b> · {fmtKm(e.distance_km)}</b>}</span>
         </div>
-        <Progress p={e.progress} compact hero />
+        <Progress p={progOf(e)} compact hero />
         {(e.host?.reliability || e.women_hosted || e.early_access_until || e.micro_plan) && <div className="row wrap" style={{ gap: 4, margin: '4px 0' }}>
           <Reliability r={e.host?.reliability} verified={e.host?.verified} />
           {e.women_hosted && <span className="tag women">{t('women_hosted')}</span>}

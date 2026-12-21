@@ -57,6 +57,9 @@ export function mountRound3(r, { ctx, h, need, needHost, staffEvent, resolveEven
     const ho = needHost(req), g = (sql, ...p) => ctx.get(sql, ...p), pct = (a, b) => (b ? Math.round((a / b) * 1000) / 1000 : null);
     const done = g(`SELECT COUNT(*) n FROM events WHERE host_id=? AND status='completed'`, ho.id).n;
     const cancelled = g(`SELECT COUNT(*) n FROM events WHERE host_id=? AND status='cancelled'`, ho.id).n;
+    // Definitions (all in SEATS, completed events only for the headline):
+    //   confirmed = seats that were 'sure' when the plan ran (attended + no_show)
+    //   fill_rate = confirmed / max_seats      show_up_rate = attended / confirmed
     const t = g(`SELECT COALESCE(SUM(CASE WHEN r.state='attended' THEN r.seats END),0) att, COALESCE(SUM(CASE WHEN r.state IN ('attended','no_show') THEN r.seats END),0) sure FROM registrations r JOIN events e ON e.id=r.event_id WHERE e.host_id=? AND e.status='completed'`, ho.id);
     const cap = g(`SELECT COALESCE(SUM(max_seats),0) c FROM events WHERE host_id=? AND status='completed'`, ho.id).c;
     const rep = g(`SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN n>=2 THEN 1 ELSE 0 END),0) repeaters FROM (SELECT r.user_id, COUNT(DISTINCT r.event_id) n FROM registrations r JOIN events e ON e.id=r.event_id WHERE e.host_id=? AND r.state='attended' GROUP BY r.user_id)`, ho.id);
@@ -70,12 +73,15 @@ export function mountRound3(r, { ctx, h, need, needHost, staffEvent, resolveEven
       for (const k of Object.keys(rev)) rev[k] += m[k];
       const w = weeks.get(weekStart(Date.parse(e.starts_at))) || { week_start: weekStart(Date.parse(e.starts_at)), events: 0, attended: 0, deposits_collected_paise: 0, forfeited_paise: 0 };
       w.events++; w.attended += c.attended; w.deposits_collected_paise += m.collected; w.forfeited_paise += m.forfeited; weeks.set(w.week_start, w);
-      const settled = c.attended + c.no_show;
-      return { event_id: e.id, title: e.title, starts_at: e.starts_at, status: e.status, max_seats: e.max_seats, sure: c.sure, attended: c.attended,
-        fill_pct: e.max_seats ? Math.round(((c.sure) / e.max_seats) * 100) : null, show_up_pct: e.status === 'completed' && settled ? Math.round((c.attended / settled) * 100) : null };
+      const sx = ctx.get(`SELECT COALESCE(SUM(CASE WHEN state='attended' THEN seats END),0) att, COALESCE(SUM(CASE WHEN state='no_show' THEN seats END),0) ns, COALESCE(SUM(CASE WHEN state='sure' THEN seats END),0) sure FROM registrations WHERE event_id=?`, e.id);
+      const confirmed = sx.att + sx.ns + sx.sure, done = e.status === 'completed';
+      return { event_id: e.id, title: e.title, starts_at: e.starts_at, status: e.status, max_seats: e.max_seats, capacity: e.max_seats, confirmed, sure: confirmed, attended: sx.att, no_show: sx.ns,
+        fill_pct: e.max_seats ? Math.round((confirmed / e.max_seats) * 100) : null, show_up_pct: done && confirmed ? Math.round((sx.att / confirmed) * 100) : null };
     });
-    return { events_completed: done, events_cancelled: cancelled, attended_total: t.att, fill_rate: pct(t.att, cap), show_up_rate: pct(t.att, t.sure),
-      repeat_attendee_rate: pct(rep.repeaters, rep.total), unique_attendees: rep.total, followers: hs.followers, avg_rating: hs.avg_rating, basis: 'completed events; attended only',
+    return { events_completed: done, events_cancelled: cancelled, attended_total: t.att, confirmed_total: t.sure, capacity_total: cap, fill_rate: pct(t.sure, cap), show_up_rate: pct(t.att, t.sure),
+      fill_rate_pct: cap ? Math.round((t.sure / cap) * 100) : null, show_up_rate_pct: t.sure ? Math.round((t.att / t.sure) * 100) : null,
+      definitions: { confirmed: 'seats confirmed (sure) when the plan ran = attended + no-show', fill_rate: 'confirmed seats / max seats', show_up_rate: 'attended seats / confirmed seats' },
+      repeat_attendee_rate: pct(rep.repeaters, rep.total), unique_attendees: rep.total, followers: hs.followers, avg_rating: hs.avg_rating, basis: 'completed events; seats',
       revenue: { deposits_collected_paise: rev.collected, refunded_paise: rev.refunded, forfeited_paise: rev.forfeited, held_paise: rev.held, net_paise: rev.forfeited },
       per_event, trend_by_week: [...weeks.values()].sort((a, b) => a.week_start.localeCompare(b.week_start)).slice(-12) };
   }));

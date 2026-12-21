@@ -291,6 +291,7 @@ export function registerInterest(ctx, user, eventId, { state = 'maybe', seats = 
       const id = uuid();
       ctx.run('INSERT INTO registrations(id,event_id,user_id,state,seats,answers,qr_token,buddy_opt_in,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
         id, ev.id, user.id, 'maybe', seats, ans, token(12), buddy_opt_in ? 1 : 0, now, now);
+      assignPassCode(ctx, id, ev.id);
       reg = getReg(ctx, id);
       if (target === 'pending_approval') ctx.run(`UPDATE registrations SET state='pending_approval' WHERE id=?`, id); // creation path none->pending_approval
     } else {
@@ -530,15 +531,30 @@ export function postponeEvent(ctx, evId, startsAt, endsAt) {
   });
 }
 
-export function checkIn(ctx, staffUser, eventId, { qr_token, registration_id }) {
+// Short, typeable check-in code: 6 chars, uppercase, no 0/O/1/I/L. Unique per event. Lazily assigned for older registrations.
+export const PASS_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export function assignPassCode(ctx, regId, eventId) {
+  for (let i = 0; i < 40; i++) {
+    let c = ''; const b = crypto.randomBytes(6); for (let k = 0; k < 6; k++) c += PASS_ALPHABET[b[k] % PASS_ALPHABET.length];
+    if (ctx.get('SELECT 1 x FROM registrations WHERE event_id=? AND pass_code=?', eventId, c)) continue;
+    ctx.run('UPDATE registrations SET pass_code=? WHERE id=?', c, regId); return c;
+  }
+  return null;
+}
+export const normPassCode = (v) => String(v || '').toUpperCase().replace(/[\s-]/g, '');
+export function passCodeOf(ctx, reg) { return reg.pass_code || assignPassCode(ctx, reg.id, reg.event_id); }
+
+export function checkIn(ctx, staffUser, eventId, { qr_token, registration_id, pass_code }) {
   return tx(ctx, () => {
     const ev = mustEvent(ctx, eventId);
     if (!isStaff(ctx, ev, staffUser.id)) throw err(403, 'FORBIDDEN', 'Host only');
     if (!['confirmed', 'full', 'running'].includes(ev.status)) throw err(409, 'NOT_CHECKIN_TIME', 'Check-in opens once the plan is confirmed');
     const opensAt = new Date(Date.parse(ev.starts_at) - 2 * HOUR).toISOString();
     if (ctx.nowISO() < opensAt) throw err(409, 'CHECKIN_NOT_OPEN', 'Check-in opens 2 hours before the start time', { opens_at: opensAt });
-    const reg = qr_token ? ctx.get('SELECT * FROM registrations WHERE qr_token=? AND event_id=?', qr_token, ev.id)
-      : registration_id ? ctx.get('SELECT * FROM registrations WHERE id=? AND event_id=?', registration_id, ev.id) : null;
+    const code = normPassCode(pass_code || (typeof qr_token === 'string' && qr_token.length <= 8 ? qr_token : ''));
+    const reg = (qr_token ? ctx.get('SELECT * FROM registrations WHERE qr_token=? AND event_id=?', qr_token, ev.id) : null)
+      || (code ? ctx.get('SELECT * FROM registrations WHERE pass_code=? AND event_id=?', code, ev.id) : null)
+      || (registration_id && !qr_token && !pass_code ? ctx.get('SELECT * FROM registrations WHERE id=? AND event_id=?', registration_id, ev.id) : null);
     if (!reg) throw err(404, 'NOT_FOUND', 'No matching registration for this event');
     if (reg.state === 'attended') return { registration: reg, already: true, refunded_paise: 0, deposit_refunded_paise: 0, name: firstName(getUser(ctx, reg.user_id).name) };
     if (reg.state !== 'sure') throw err(409, 'NOT_SURE', `Registration is ${reg.state}, not sure`);

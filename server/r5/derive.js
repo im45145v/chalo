@@ -71,3 +71,12 @@ export function familiarStats(ctx, ev, viewer) {
   }
   return { familiar_count: null, familiar_bucket: bucket, familiar_hidden: hiddenByPref, first_timers_count: firstTimers >= FAMILIAR_MIN ? firstTimers : null };
 }
+
+/** Same-again broadcast eligibility for a host event. Mirrors SOC.sameAgain checks. */
+export function broadcastState(ctx, ev) {
+  if (!['published', 'confirmed'].includes(ev.status)) return { can: false, code: 'EVENT_NOT_OPEN', message: ['completed', 'cancelled'].includes(ev.status) ? `This plan is ${ev.status}, so "Same again?" cannot be sent. Run it again as a new plan and broadcast that one.` : 'Send "Same again?" for an open plan (published or confirmed) that has not started yet.' };
+  if (ev.starts_at <= ctx.nowISO()) return { can: false, code: 'EVENT_STARTED', message: 'This plan has already started, so "Same again?" cannot be sent.' };
+  if (ctx.get(`SELECT 1 x FROM event_nudges WHERE event_id=? AND kind='same_again'`, ev.id)) return { can: false, code: 'BROADCAST_LIMIT', message: 'You already sent "Same again?" for this plan (one per plan).' };
+  if (ctx.get(`SELECT 1 x FROM event_nudges n JOIN events e ON e.id=n.event_id WHERE e.host_id=? AND n.kind='same_again' AND n.sent_at>?`, ev.host_id, new Date(ctx.nowMs() - 24 * 3600000).toISOString())) return { can: false, code: 'BROADCAST_LIMIT', message: 'You can send one "Same again?" broadcast per day. Try again tomorrow.' };
+  return { can: true, code: null, message: null };
+}

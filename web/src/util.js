@@ -1,6 +1,7 @@
 const TZ = 'Asia/Kolkata';
 export const rupees = (paise) => '₹' + Math.round((paise || 0) / 100).toLocaleString('en-IN');
-export const price = (e) => (e?.price_paise > 0 ? rupees(e.price_paise) : 'Free');
+export const price = (e, t) => (e?.price_paise > 0 ? rupees(e.price_paise) : t ? t('free') : 'Free');
+export const catL = (t, k) => { const v = t('cat_' + k); return v === 'cat_' + k ? (CATS[k]?.label || k) : v; };
 const f = (o, d) => { try { return new Intl.DateTimeFormat('en-IN', { timeZone: TZ, ...o }).format(new Date(d)); } catch { return ''; } };
 export const fmtDay = (d) => f({ weekday: 'short', day: 'numeric', month: 'short' }, d);
 export const fmtTime = (d) => f({ hour: 'numeric', minute: '2-digit', hour12: true }, d).toLowerCase();
@@ -101,3 +102,8 @@ export function fmtKm(km) { const n = Number(km); if (!isFinite(n)) return ''; r
 
 /** Quick client-side hint for names the server will reject (phone numbers, links, @handles). The server stays the authority. */
 export const looksBadName = (n) => /\d{5,}|@|https?:|www\.|\.(com|in|me|co)\b/i.test(String(n).replace(/[\s-]/g, '')) || /\d{3}[\s-]?\d{3}/.test(n);
+
+/** progress with min/max filled from the event when the server omits them (never show "N of min"). */
+export const progOf = (e) => (e?.progress ? { ...e.progress, min: e.progress.min ?? e.min_seats, max: e.progress.max ?? e.max_seats } : null);
+/** min/max seats from an event with fallbacks (min_seats, progress.min). */
+export const seatsOf = (e) => ({ min: e?.min_seats ?? e?.progress?.min ?? '', max: e?.max_seats ?? e?.progress?.max ?? '' });

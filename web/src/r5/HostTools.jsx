@@ -58,9 +58,9 @@ function FulfilSheet({ r, onClose, onDone, onUnverified }) {
 }
 
 /* ---------- Dashboard cards ---------- */
-export function HostCards() {
+export function HostCards({ rk }) {
   const { t } = useApp(); const [n, setN] = useState(null); const [f, setF] = useState(null); const [g, setG] = useState(null);
-  useEffect(() => { safeGet('/host/nudges').then(setN).catch(() => {}); safeGet('/host/followers-summary').then(setF).catch(() => {}); safeGet('/host/growth-metrics').then(setG).catch(() => {}); }, []);
+  useEffect(() => { safeGet('/host/nudges').then(setN).catch(() => {}); safeGet('/host/followers-summary').then(setF).catch(() => {}); safeGet('/host/growth-metrics').then(setG).catch(() => {}); }, [rk]);
   const nudges = n?.nudges || []; const inv = g?.invites;
   return <>
     <Link to="/host/demand" className="listitem"><div className="ic" style={{ background: 'var(--haldi)' }} aria-hidden="true">+1</div><div className="grow"><b>{t('dm_title')}</b><div className="small muted">{t('dm_short')}</div></div><I.back style={{ transform: 'rotate(180deg)' }} /></Link>

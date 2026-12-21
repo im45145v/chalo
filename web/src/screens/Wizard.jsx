@@ -8,7 +8,7 @@ import EventDetail from './EventDetail.jsx';
 import PhotoUploader, { initPhotos } from './PhotoUploader.jsx';
 import { SmartPaste, LintNudges, SeriesOptions } from '../r5/HostTools.jsx';
 import { CharCount } from '../r5/Small.jsx';
-import { CATS, VIBES, CITIES, localInputToIso, isoToLocalInput, rupees, setTitle, fmtWhen, fmtDL, plural, tiersSummary, tiersProblem, haversine, lsGet, lsSet } from '../util.js';
+import { catL, seatsOf, CATS, VIBES, CITIES, localInputToIso, isoToLocalInput, rupees, setTitle, fmtWhen, fmtDL, plural, tiersSummary, tiersProblem, haversine, lsGet, lsSet } from '../util.js';
 
 const hexPair = (g) => { const m = String(g).match(/#[0-9a-fA-F]{6}(?![0-9a-fA-F])/g) || []; return m.length >= 2 ? [m[0], m[1]] : ['#FF5A1F', '#FFC21A']; };
 const GRADS = ['linear-gradient(135deg,#FF5A1F,#FFC21A)', 'linear-gradient(135deg,#0E8F8A,#8FD6D2)', 'linear-gradient(135deg,#F2548B,#FFC21A)', 'linear-gradient(135deg,#2F9E5B,#FFE08A)', 'linear-gradient(135deg,#8B5CF6,#F2548B)', 'linear-gradient(135deg,#1E7BD8,#8FD6D2)'];
@@ -34,6 +34,12 @@ function blank(cityId) {
   };
 }
 
+function nextTier(tiers) {
+  const used = new Set(tiers.map((x) => +x.hours_before)); const lo = Math.min(...tiers.map((x) => +x.hours_before || 0));
+  const h = [72, 48, 24, 12, 6, 2, 1, 0].find((x) => !used.has(x) && x < lo) ?? [72, 48, 24, 12, 6, 2, 1, 0].find((x) => !used.has(x)) ?? 0;
+  const lastPct = Math.min(...tiers.map((x) => +x.refund_pct || 0));
+  return { hours_before: h, refund_pct: Math.max(0, Math.min(50, lastPct - 25 < 0 ? 0 : lastPct - 25 || 50)) };
+}
 function TierEditor({ tiers, setTiers, t }) {
   const prob = tiersProblem(tiers);
   const set = (i, k, v) => setTiers(tiers.map((x, j) => (j === i ? { ...x, [k]: v === '' ? '' : +v } : x)));
@@ -45,7 +51,7 @@ function TierEditor({ tiers, setTiers, t }) {
         <div className="grow"><label className="tiny" htmlFor={'th' + i}>{t('hours_before')}</label><input id={'th' + i} type="number" min="0" inputMode="numeric" value={x.hours_before} onChange={(e) => set(i, 'hours_before', e.target.value)} /></div>
         <div className="grow"><label className="tiny" htmlFor={'tp' + i}>{t('refund_pct')}</label><input id={'tp' + i} type="number" min="0" max="100" inputMode="numeric" value={x.refund_pct} onChange={(e) => set(i, 'refund_pct', e.target.value)} /></div>
         <button type="button" className="btn sm" onClick={() => setTiers(tiers.filter((_, j) => j !== i))} disabled={tiers.length <= 1} aria-label={t('remove_tier', { n: i + 1 })}><I.trash size={16} /></button></div>)}
-      {tiers.length < 4 && <button type="button" className="btn sm" onClick={() => setTiers([...tiers, { hours_before: 6, refund_pct: 50 }])}><I.plus size={16} />{t('add_tier')} ({tiers.length}/4)</button>}
+      {tiers.length < 4 && <button type="button" className="btn sm" onClick={() => setTiers([...tiers, nextTier(tiers)])}><I.plus size={16} />{t('add_tier')} ({tiers.length}/4)</button>}
       {prob ? <div className="err-inline" role="alert">{prob}</div> : <div className="banner info small" role="status" style={{ marginTop: 8 }}><b>{t('attendees_see')}</b> {sum}.</div>}
     </fieldset>
   );
@@ -77,7 +83,7 @@ export default function Wizard() {
       setF((o) => ({ ...o, title: e.title, description: e.description || '', category: e.category, vibe_tags: (e.vibe_tags || []).filter((v) => v !== 'women-only'), area: e.area, loc_mode: e.location_source === 'custom' ? 'pin' : 'area', pin_area: e.location_source === 'custom' ? e.area : '', lat: e.location_source === 'custom' ? String(e.lat ?? '') : '', lng: e.location_source === 'custom' ? String(e.lng ?? '') : '',
         venue_name: e.venue_name || '', meeting_point: e.meeting_point || '', starts: e.starts_at ? isoToLocalInput(e.starts_at) : '', ends: e.ends_at ? isoToLocalInput(e.ends_at) : '', itinerary: e.itinerary?.length ? e.itinerary : o.itinerary, difficulty: e.difficulty || 'easy',
         what_to_bring: [].concat(e.what_to_bring || []).join(', '), rain_plan: e.rain_plan || '', price: (e.price_paise || 0) / 100, inclusions: [].concat(e.inclusions || []).join(', '), exclusions: [].concat(e.exclusions || []).join(', '),
-        dep_mode: dep.mode || 'none', dep_amount: dep.mode === 'percent' ? dep.amount : (dep.amount || 0) / 100, dep_cap: (dep.cap || 0) / 100, min_seats: e.min_seats, max_seats: e.max_seats, join_mode: e.join_mode || 'auto', deadline: e.decision_deadline ? isoToLocalInput(e.decision_deadline) : '', min_policy: e.min_policy || o.min_policy,
+        dep_mode: dep.mode || 'none', dep_amount: dep.mode === 'percent' ? dep.amount : (dep.amount || 0) / 100, dep_cap: (dep.cap || 0) / 100, min_seats: seatsOf(e).min || o.min_seats, max_seats: seatsOf(e).max || o.max_seats, join_mode: e.join_mode || 'auto', deadline: (e.decision_deadline || e.progress?.decision_deadline) ? isoToLocalInput(e.decision_deadline || e.progress.decision_deadline) : '', min_policy: e.min_policy || o.min_policy,
         tiers: tiers.length ? tiers : o.tiers, no_show: e.no_show_rule || 'forfeit', gender_rule: e.gender_rule || 'any', verified_only: !!e.require_verified_gender, gender_cap: e.max_pct_men || '', age_min: e.age_min || 18, chat_mode: e.chat_mode || 'open', emoji: e.cover?.emoji || o.emoji, gradient: Array.isArray(e.cover?.gradient) ? `linear-gradient(135deg,${e.cover.gradient[0]},${e.cover.gradient[1]})` : o.gradient }));
       if (e.photos?.length) { setPhotos(initPhotos(e.photos)); setCover(e.cover_photo_index || 0); }
     }).catch(() => {});
@@ -184,7 +190,7 @@ export default function Wizard() {
           {!id && <SmartPaste onApply={applyPaste} />}
           {reqDraft && <div className="banner info small" role="status" style={{ display: 'block' }}><b>{t('rq_draft_prefill')}</b><div style={{ marginTop: 4 }}>{t('rq_reopen_note')}</div></div>}
           <Fld hl={hl.has('title')} l={t('f_title')} hint={reqDraft ? t('rq_locked') : undefined}><input value={f.title} onChange={(e) => u('title', e.target.value)} placeholder="Nandi Hills sunrise trek" maxLength={90} readOnly={reqDraft} /></Fld>
-          <div className="field"><span className="f" id="catl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_category')}</span><div className="chips wrapx" role="group" aria-labelledby="catl">{Object.entries(CATS).map(([k, c]) => <button key={k} type="button" className={'chip' + (f.category === k ? ' on' : '')} disabled={reqDraft && f.category !== k} aria-pressed={f.category === k} onClick={() => { u('category', k); u('emoji', c.e); }}><span aria-hidden="true">{c.e}</span> {c.label}</button>)}</div></div>
+          <div className="field"><span className="f" id="catl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_category')}</span><div className="chips wrapx" role="group" aria-labelledby="catl">{Object.entries(CATS).map(([k, c]) => <button key={k} type="button" className={'chip' + (f.category === k ? ' on' : '')} disabled={reqDraft && f.category !== k} aria-pressed={f.category === k} onClick={() => { u('category', k); u('emoji', c.e); }}><span aria-hidden="true">{c.e}</span> {catL(t, k)}</button>)}</div></div>
           <Fld hl={hl.has('description')} l={t('f_desc')} hint={t('f_desc_hint')} err={tooLong ? t('err_too_long_field', { max: DESC_MAX }) : undefined} cc={<CharCount value={f.description} max={DESC_MAX} />}><textarea value={f.description} maxLength={DESC_MAX} onChange={(e) => { setTooLong(false); u('description', e.target.value); }} style={{ minHeight: 130 }} /></Fld>
           <div className="field"><span id="vibel" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_vibe')}</span><div className="chips wrapx" role="group" aria-labelledby="vibel">{VIBES.filter((v) => v !== 'women-only').map((v) => <button key={v} type="button" className={'chip' + (f.vibe_tags.includes(v) ? ' on' : '')} aria-pressed={f.vibe_tags.includes(v)} onClick={() => toggleVibe(v)}>{v}</button>)}</div></div>
         </>}
@@ -228,7 +234,7 @@ export default function Wizard() {
           <div className="card pad"><div className="tiny muted">{t('attendees_see')}</div><div style={{ marginTop: 4 }}><Money e={moneyEv} block /></div></div>
         </>}
         {s === 4 && <>
-          <div className="row"><Fld l={t('f_min_seats')}><input type="number" min="2" value={f.min_seats} onChange={(e) => u('min_seats', +e.target.value)} /></Fld><Fld l={t('f_max_seats')}><input type="number" min="2" value={f.max_seats} onChange={(e) => u('max_seats', +e.target.value)} /></Fld></div>
+          <div className="row"><Fld l={t('f_min_seats')} err={+f.min_seats < 2 ? t('wz_e_min') : ''}><input type="number" min="2" value={f.min_seats} onChange={(e) => u('min_seats', +e.target.value)} /></Fld><Fld l={t('f_max_seats')} err={+f.max_seats < +f.min_seats ? t('wz_e_max') : ''}><input type="number" min="2" value={f.max_seats} onChange={(e) => u('max_seats', +e.target.value)} /></Fld></div>
           {f.min_seats < 4 && <div className="banner warn" style={{ marginBottom: 12 }}>{t('min_seats_warn')}</div>}
           <div className="field"><span id="joinl" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('f_joining')}</span><div className="seg" role="radiogroup" aria-labelledby="joinl">{[['auto', t('join_instant')], ['approval', t('join_approval')]].map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f.join_mode === k} className={f.join_mode === k ? 'on' : ''} onClick={() => u('join_mode', k)}>{l}</button>)}</div></div>
           <Fld l={t('f_deadline')} hint={f.deadline ? '' : t('f_deadline_hint', { when: dl.iso ? fmtDL(dl.iso) : '–' })} err={dl.past ? t('wz_h_dl_past') : dl.late ? t('wz_h_dl_late') : ''}><input type="datetime-local" value={f.deadline} onChange={(e) => u('deadline', e.target.value)} /></Fld>

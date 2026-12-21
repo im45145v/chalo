@@ -9,7 +9,7 @@ import { ThanksRow } from '../r5/Boards.jsx';
 import { Translate, FamiliarLine, HoldSpot } from '../r5/Small.jsx';
 import { DecideCard } from './Plans.jsx';
 import { SharePlanSheet, ReportSheet } from './Safety.jsx';
-import { fmtFull, fmtWhen, fmtDL, price, rupees, depositPaise, setTitle, share, tierName, plural, tiersSummary, safeMapsLink, statusLabel } from '../util.js';
+import { progOf, seatsOf, fmtFull, fmtWhen, fmtDL, price, rupees, depositPaise, setTitle, share, tierName, plural, tiersSummary, safeMapsLink, statusLabel } from '../util.js';
 
 export { ReportSheet };
 
@@ -33,9 +33,9 @@ export function PaySheet({ order, onClose, onDone, event }) {
   return (
     <Sheet title={t('pay_upi')} onClose={onClose}>
       <div className="banner warn"><b>{t('mock_payment')}</b> · {t('mock_note')}</div>
-      <div className="hero" style={{ marginTop: 12, textAlign: 'center' }}><div className="small">{t('pay_now')}</div><div style={{ fontFamily: 'var(--fd)', fontSize: 38, fontWeight: 800 }}>{rupees(amt)}</div><div className="small"><b>{t('caution_deposit')}</b> {t('deposit_back_checkin')}</div></div>
+      <div className="hero" style={{ marginTop: 12, textAlign: 'center' }}><div style={{ fontFamily: 'var(--fd)', fontSize: 38, fontWeight: 800 }}>{rupees(amt)}</div><div className="small"><b>{t('caution_deposit')}</b> {t('deposit_back_checkin')}</div></div>
       {event && <div style={{ margin: '10px 0' }}><Money e={{ ...event, deposit: { ...(event.deposit || {}), due_paise: amt } }} block /></div>}
-      <p className="small muted">{t('full_refund_cancel')}</p>
+      <div className="small" style={{ marginBottom: 10 }}><b>{t('refund_tiers_short')}</b> {tiersSummary(event?.refund_tiers) || t('full_refund_cancel')}</div>
       <div className="stack-s">
         {['GPay', 'PhonePe', 'Paytm'].map((a) => <button key={a} className="btn block" disabled={!!busy} onClick={() => pay('success', a)}>{busy === a ? t('confirming_bank') : t('pay_with', { app: a })}</button>)}
         <button className="btn ghost block" disabled={!!busy} onClick={() => pay('fail')}>{t('sim_fail')}</button>
@@ -253,7 +253,7 @@ export default function EventDetail({ previewEvent }) {
           {showDecide && <DecideCard deadline={deadline} needed={need} to={null} />}
           {showDecide && <button className="btn primary block" onClick={() => setSheet('confirm')}>{t('confirm_now')}</button>}
           <div className="card pad">
-            <Progress p={p} hero />
+            <Progress p={{ ...p, max: p.max ?? e.max_seats }} hero showMax />
             {e.came_with_friend_count > 0 && <p className="small" style={{ margin: '2px 0 0' }}>{t('came_with_friend', { n: e.came_with_friend_count })}</p>}
             {status === 'published' && need > 0 && <p className="small" style={{ margin: '4px 0 0' }}>{t('need_n_dost', { sure: p.sure, need })} {!preview && <button className="lnk" style={{ border: 0, background: 'none', font: 'inherit', fontWeight: 600, minHeight: 44 }} onClick={() => setSheet('invite')}>{t('invite_friend')}</button>}</p>}
             {status === 'published' && need > 0 && deadline && !windowOpen && <p className="small muted" style={{ margin: '2px 0 0' }}>{t('need_more_by', { n: need, by: ` ${t('by')} ${fmtDL(deadline)}` })}, {t('else_refund')}</p>}
@@ -334,9 +334,9 @@ function PakkaOverlay({ e, onDone, onTicket }) {
       <Confetti />
       <div className="scrim" style={{ background: 'rgba(31,26,23,.35)' }} onClick={onDone} aria-hidden="true" />
       <div className="card pad pakka pakka-big" role="dialog" aria-label={t('pakka')} style={{ position: 'fixed', left: '50%', top: '40%', transform: 'translate(-50%,-50%)', zIndex: 96, padding: '16px 22px' }}>
-        <div className="row"><Chai fill={fill} /><div><div style={{ fontFamily: 'var(--fd)', fontSize: 30, fontWeight: 800, lineHeight: 1 }}>{t('pakka')}</div><div className="small">{t('aap_in')}</div></div></div>
-        {min > 0 && <div style={{ width: '100%' }}><Progress p={{ ...p, maybe: 0 }} compact stamp noText /><div className="small"><b>{t('x_of_y_in', { x: sure, y: min })}</b></div></div>}
-        <div className="row" style={{ width: '100%' }}><button className="btn primary grow" onClick={onTicket}>{t('share_ticket')}</button><button className="btn grow" onClick={onDone}>{t('done')}</button></div>
+        <div className="row"><Chai fill={fill} /><div><div style={{ fontFamily: 'var(--fd)', fontSize: 30, fontWeight: 800, lineHeight: 1 }}>{t('pakka')}</div><div className="small">{min > 0 && sure < min ? t('pakka_wait', { n: min - sure }) : min > 0 ? t('pakka_on') : t('aap_in')}</div></div></div>
+        {min > 0 && <div style={{ width: '100%' }}><Progress p={{ ...progOf(e), maybe: 0 }} compact stamp noText /><div className="small"><b>{sure >= min ? t('progress_in_full', { sure }) : t('progress_in', { sure, min })}</b></div></div>}
+        <div className="row" style={{ width: '100%' }}><button className="btn primary grow nowrap" onClick={onTicket}>{t('share_ticket')}</button><button className="btn grow nowrap" onClick={onDone}>{t('done')}</button></div>
       </div>
     </>
   );

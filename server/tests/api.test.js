@@ -147,7 +147,7 @@ test('chat: announcement-only, polls, pins, mute, remove (refund+promote), block
   assert.equal((await s.api('POST', '/reports', { target_type: 'message', target_id: m1.body.message.id, reason: 'spam' }, mem[2].t)).status, 200);
   assert.equal((await s.api('GET', '/admin/reports', null, mem[2].t)).status, 403);
   const rep = await s.api('GET', '/admin/reports', null, adminTok); assert.equal(rep.body.reports.length, 1);
-  assert.equal((await s.api('POST', `/admin/reports/${rep.body.reports[0].id}/resolve`, { action: 'warn' }, adminTok)).status, 200);
+  assert.equal((await s.api('POST', `/admin/reports/${rep.body.reports[0].id}/resolve`, { action: 'warn', note: 'first warning' }, adminTok)).status, 200);
   // remove member: refund, seat freed, waitlisted 4th gets a claim
   const out = await s.api('POST', `/rooms/${rid}/members/${mem[1].u.id}/remove`, {}, hostTok);
   assert.equal(out.body.refunded_paise, 10000);
@@ -192,7 +192,7 @@ test('full journey over HTTP: browse, login, maybe, threshold, pay, chat, host a
   w = await s.api('POST', `/events/${ev.id}/would-meet-again`, { user_ids: [me0] }, toks[1]); assert.equal(w.body.matches.length, 1);
   assert.equal((await s.api('POST', `/events/${ev.id}/would-meet-again`, { user_ids: [me0] }, toks[2])).status, 403);
   const m = await s.api('GET', '/host/metrics', null, hostTok);
-  assert.equal(m.body.show_up_rate, 0.667); assert.equal(m.body.attended_total, 2); assert.equal(m.body.fill_rate, 0.333);
+  assert.equal(m.body.show_up_rate, 0.667); assert.equal(m.body.attended_total, 2); assert.equal(m.body.fill_rate, 0.5); assert.equal(m.body.confirmed_total, 3); assert.equal(m.body.capacity_total, 6);
   assert.equal(m.body.repeat_attendee_rate, 0);
   assert.ok(ledgerBalanced(ctx));
   s.close();

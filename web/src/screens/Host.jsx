@@ -6,24 +6,24 @@ import { I } from '../icons.jsx';
 import { Skeleton, Empty, Sheet, Progress, Reliability } from '../components.jsx';
 import { HostCards, SeriesConfirm, RunAgainSheet, SaveTemplateSheet, TemplatesSheet, SameAgainSheet } from '../r5/HostTools.jsx';
 import { FollowPrefs } from '../r5/Small.jsx';
-import { fmtWhen, rupees, setTitle, initial, localInputToIso, isoToLocalInput, tierName, uniqueNames, plural, avColor, statusLabel } from '../util.js';
+import { progOf, seatsOf, fmtWhen, rupees, setTitle, initial, localInputToIso, isoToLocalInput, tierName, uniqueNames, plural, avColor, statusLabel } from '../util.js';
 
 const Back = ({ to = '/host' }) => { const { t } = useApp(); return <Link to={to} className="back" aria-label={t('back')}><I.back /></Link>; };
 
 export function HostDash() {
-  const { user, requireLogin, t, showToast, loc } = useApp();
+  const { user, requireLogin, t, showToast, loc, refreshMe } = useApp();
   const [menu, setMenu] = useState(null); const [sheet, setSheet] = useState(null); const [items, setItems] = useState(null); const [noHost, setNoHost] = useState(false); const [h, setH] = useState({ display_name: '', handle: '', bio: '' });
   const sorted = (l) => [...l].sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
   const load = () => get('/host/events').then((d) => { setNoHost(false); setItems(sorted(arr(d, 'events'))); }).catch((e) => { if (e.status === 403 || e.status === 404 || /host/i.test(e.message)) setNoHost(true); setItems([]); });
-  useEffect(() => { setTitle(t('host_dash')); if (user) load(); }, [user?.id, t]);
-  const mkHost = async () => { try { await post('/host/profile', { ...h, city_id: loc.city }); showToast(t('host_created')); load(); } catch (e) { showToast(e.message, true); } };
+  useEffect(() => { setTitle(t('host_dash')); if (!user) return; if (user.is_host === false) { setNoHost(true); setItems([]); } else load(); }, [user?.id, user?.is_host, t]);
+  const mkHost = async () => { try { await post('/host/profile', { ...h, city_id: loc.city }); showToast(t('host_created')); await refreshMe(); load(); } catch (e) { showToast(e.message, true); } };
   const act = async (id, a, body) => { try { await post(`/host/events/${id}/${a}`, body); load(); showToast(a === 'cancel' ? t('plan_cancelled_toast') : t('done')); } catch (e) { showToast(e.code === 'TOO_EARLY' ? t('too_early') : e.message, true); } };
   const approveAll = async (e) => { try { const r = await post(`/host/events/${e.id}/approve-all`); load(); if (r.skipped?.length) setSheet({ kind: 'skipped', e, r }); else showToast(t('approved_n', { n: r.approved?.length || 0 })); } catch (x) { showToast(x.message, true); } };
   const remove = async (e) => { if (!confirm(t('delete_q'))) return; try { await del(`/host/events/${e.id}`); showToast(t('deleted')); load(); } catch (x) { showToast(x.message, true); } };
   if (!user) return <div className="page"><Empty text={t('login_host')}><button className="btn primary" onClick={requireLogin}>{t('log_in')}</button></Empty></div>;
   return (
     <>
-      <header className="topbar"><Back to="/me" /><h1>{t('host_dash')}</h1><Link to="/host/metrics" className="chip">{t('metrics')}</Link></header>
+      <header className="topbar"><Back to="/me" /><h1>{t('host_dash')}</h1>{!noHost && user?.is_host !== false && <Link to="/host/metrics" className="chip">{t('metrics')}</Link>}</header>
       <main className="page stack">
         {noHost ? <div className="card pad stack-s"><h2>{t('become_host')}</h2><p className="small muted">{t('become_host_note')}</p>{[['display_name', t('host_name')], ['handle', t('host_handle')], ['bio', t('short_bio')]].map(([k, l]) => <div className="field" key={k}><label className="f" htmlFor={'h_' + k}>{l}</label><input id={'h_' + k} value={h[k]} onChange={(e) => setH({ ...h, [k]: k === 'handle' ? e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') : e.target.value })} /></div>)}<button className="btn primary block" disabled={!h.display_name || h.handle.length < 3} onClick={mkHost}>{t('create_host')}</button></div> : <>
         <Link to="/host/new" className="btn primary block"><I.plus size={20} />{t('create_plan')}</Link>
@@ -33,7 +33,7 @@ export function HostDash() {
             <div key={e.id} className="card" style={{ overflow: 'visible' }}><div className="cbody stack-s">
               <div className="row between"><h3>{e.title}</h3><span className="tag">{statusLabel(e, t)}</span></div>
               <div className="small muted">{fmtWhen(e.starts_at)} · {e.area}</div>
-              <Progress p={e.progress} />
+              <Progress p={progOf(e)} />
               <div className="small">{[e.sure != null && t('n_sure', { n: e.sure }), e.maybe != null && t('n_maybe', { n: e.maybe }), e.waitlist > 0 && t('n_waitlist', { n: e.waitlist })].filter(Boolean).join(' · ')}</div>
               <SeriesConfirm e={e} onDone={load} />
               {e.pending_approvals > 0 && <div className="banner warn row between wrap" role="status"><b>{t('n_need_approval', { n: e.pending_approvals })}</b><button className="btn sm primary" onClick={() => approveAll(e)}>{t('approve_all')}</button></div>}
@@ -55,7 +55,7 @@ export function HostDash() {
                   {!['completed', 'cancelled', 'draft'].includes(e.status) && <button role="menuitem" style={{ color: 'var(--error-text)' }} onClick={() => { setMenu(null); setSheet({ kind: 'cancel', e }); }}>{t('cancel_plan_dots')}</button>}
                 </div>}
               </div>
-              </div></div>))}<HostCards /></>}
+              </div></div>))}<HostCards rk={(items || []).map((e) => e.id + e.status).join()} /></>}
       </main>
       {sheet?.kind === 'cancel' && <Sheet title={t('cancel_plan_q')} onClose={() => setSheet(null)}><p>{t('cancel_plan_note')}</p><p className="small muted">{sheet.e.title}</p><div className="stack-s"><button className="btn danger block" onClick={() => { const id = sheet.e.id; setSheet(null); act(id, 'cancel'); }}>{t('yes_cancel_plan')}</button><button className="btn block" onClick={() => setSheet(null)}>{t('keep_plan')}</button></div></Sheet>}
       {sheet?.kind === 'postpone' && <PostponeSheet e={sheet.e} onClose={() => setSheet(null)} onGo={(iso) => { const id = sheet.e.id; setSheet(null); act(id, 'postpone', { starts_at: iso }); }} />}
@@ -133,7 +133,7 @@ export function HostPayouts() {
         <div className="grid2"><div className="stat"><b>{rupees(d.collected_paise)}</b><span className="tiny">{t('collected')}</span></div><div className="stat"><b>{rupees(d.refunded_paise)}</b><span className="tiny">{t('refunded')}</span></div><div className="stat"><b>{rupees(d.forfeited_paise)}</b><span className="tiny">{t('forfeited')}</span></div><div className="stat"><b>{rupees(d.held_paise)}</b><span className="tiny">{t('held')}</span></div></div>
         <div className="card pad"><div className="row between"><b>{t('net_you_keep')}</b><b style={{ fontFamily: 'var(--fd)', fontSize: 22 }}>{rupees(d.net_paise)}</b></div><div className="tiny muted">{t('platform_fee_zero')}</div></div>
         <button className="btn block" onClick={csv}><I.download size={18} />{t('download_csv')}</button>
-        <div className="tblwrap"><table className="tbl"><caption className="sr">{t('payout_lines')}</caption><thead><tr><th scope="col">{t('name')}</th><th scope="col">{t('state')}</th><th scope="col">{t('collected')}</th><th scope="col">{t('refunded')}</th><th scope="col">{t('forfeited')}</th><th scope="col">{t('held')}</th></tr></thead><tbody>{(d.lines || []).map((l) => <tr key={l.registration_id}><td>{l.first_name}</td><td>{l.state}</td><td>{rupees(l.collected_paise)}</td><td>{rupees(l.refunded_paise)}</td><td>{rupees(l.forfeited_paise)}</td><td>{rupees(l.held_paise)}</td></tr>)}{(d.lines || []).length === 0 && <tr><td colSpan="6" className="muted">{t('no_payments')}</td></tr>}</tbody></table></div></>}
+        <div className="tblwrap"><table className="tbl stackrows"><caption className="sr">{t('payout_lines')}</caption><thead><tr><th scope="col">{t('name')}</th><th scope="col">{t('state')}</th><th scope="col">{t('collected')}</th><th scope="col">{t('refunded')}</th><th scope="col">{t('forfeited')}</th><th scope="col">{t('held')}</th></tr></thead><tbody>{(d.lines || []).map((l) => <tr key={l.registration_id}><td data-l={t('name')}>{l.first_name}</td><td data-l={t('state')}>{l.state}</td><td data-l={t('collected')}>{rupees(l.collected_paise)}</td><td data-l={t('refunded')}>{rupees(l.refunded_paise)}</td><td data-l={t('forfeited')}>{rupees(l.forfeited_paise)}</td><td data-l={t('held')}>{rupees(l.held_paise)}</td></tr>)}{(d.lines || []).length === 0 && <tr><td colSpan="6" className="muted">{t('no_payments')}</td></tr>}</tbody></table></div></>}
     </main></>;
 }
 
@@ -189,6 +189,10 @@ export function HostRoster() {
   const { id } = useParams();
   const { showToast, t } = useApp();
   const [d, setD] = useState(null); const [ev, setEv] = useState(null); const [sheet, setSheet] = useState(''); const [msg, setMsg] = useState(''); const [skipped, setSkipped] = useState(null);
+  const [skew, setSkew] = useState(0);
+  useEffect(() => { get('/health').then((h) => h?.now && setSkew(Date.parse(h.now) - Date.now())).catch(() => {}); }, []);
+  const opensAt = ev?.starts_at ? Date.parse(ev.starts_at) - 2 * 3600e3 : 0;
+  const early = !!opensAt && Date.now() + skew < opensAt;
   const load = useCallback(() => { get(`/host/events/${id}/roster`).then(setD).catch((e) => showToast(e.message, true)); get('/events/' + id).then(setEv).catch(() => {}); }, [id]);
   useEffect(() => { load(); }, [load]);
   const act = async (path, body, ok) => { try { await post(path, body); if (ok) showToast(ok); load(); } catch (e) { showToast(e.message, true); } };
@@ -203,14 +207,15 @@ export function HostRoster() {
   const row = (g, r, name) => (
     <div key={r.registration_id} className="listitem"><div className="ic" style={{ background: (r.avatar?.color || avColor(r.first_name)), borderRadius: '50%' }} aria-hidden="true">{r.avatar?.emoji || initial(r.first_name)}</div><div className="grow"><b>{name}</b> {r.verified && <span className="tag ok"><I.tick size={11} />{t('verified')}</span>}<div className="tiny muted">{r.attendee_reliability && <span className={'tag rel-' + r.attendee_reliability} style={{ marginRight: 4 }} title={t('rel_host_only')}>{t('rel_att_' + r.attendee_reliability)}</span>}{r.gender}{r.seats > 1 ? ` · ${plural(r.seats, 'seat')}` : ''}{r.deposit_held_paise ? ` · ${t('deposit_held', { amt: rupees(r.deposit_held_paise) })}` : ''}{g.key === 'waitlist' && r.waitlist_position ? ` · #${r.waitlist_position}` : ''}</div></div>
       {g.key === 'pending_approval' ? <div className="row"><button className="btn sm primary" onClick={() => act(`/host/registrations/${r.registration_id}/approve`, {}, t('approved'))}>{t('approve')}</button><button className="btn sm" onClick={() => act(`/host/registrations/${r.registration_id}/reject`, {}, t('rejected'))}>{t('reject')}</button></div>
-        : g.key === 'sure' ? (r.checked_in_at || r.state === 'attended' ? <span className="tag ok"><I.tick size={11} />{t('checked_in_tag')}</span> : <button className="btn sm teal" onClick={() => checkIn({ registration_id: r.registration_id })}>{t('check_in')}</button>)
+        : g.key === 'sure' ? (r.checked_in_at || r.state === 'attended' ? <span className="tag ok"><I.tick size={11} />{t('checked_in_tag')}</span> : <button className="btn sm teal lock" disabled={early} aria-disabled={early} title={early ? t('checkin_opens_at', { when: fmtWhen(new Date(opensAt).toISOString()) }) : undefined} onClick={() => checkIn({ registration_id: r.registration_id })}>{early ? t('checkin_opens_short') : t('check_in')}</button>)
         : g.key === 'maybe' ? <span className="tag warn">{t('not_paid')}</span> : null}</div>);
   return (
     <>
       <header className="topbar"><Back /><h1>{ev?.title || t('roster')}</h1><Link to={`/host/payouts/${id}`} className="chip">{t('payouts')}</Link></header>
       <main className="page stack">
         {!d ? <Skeleton n={3} h={64} /> : <>
-          <div className="card pad"><Progress p={d.progress} /><div className="tiny muted">{t('status')}: {ev?.status_label ? statusLabel(ev, t) : d.status}</div></div>
+          <div className="card pad"><Progress p={progOf({ ...(ev || {}), ...d })} showMax /><div className="tiny muted">{t('status')}: {ev?.status_label ? statusLabel(ev, t) : d.status}</div></div>
+          {early && <div className="banner info small" role="status">{t('checkin_opens_at', { when: fmtWhen(new Date(opensAt).toISOString()) })}</div>}
           {d.warnings?.map((w) => <div key={w.code} className="banner warn">{w.message}</div>)}
           <div className="row wrap"><button className="btn primary sm" onClick={() => setSheet('ann')}><span aria-hidden="true">📣</span> {t('announce')}</button><button className="btn sm" onClick={() => setSheet('scan')}><I.camera size={18} />{t('scan_qr')}</button>{pending > 0 && <button className="btn sm haldi" onClick={approveAll}>{t('approve_all_n', { n: pending })}</button>}</div>
           {pending > 0 && <div className="banner warn" role="status"><b>{t('n_need_approval', { n: pending })}</b></div>}

@@ -3,6 +3,7 @@
 import { maskSensitive, stripUrls } from '../../shared/mask.js';
 import { CITIES } from '../cities.js';
 import { getLlmProvider } from './llm_provider.js';
+import { defaultCover } from '../events.js';
 
 export const PARSER = 'rule-based-demo';
 const ZEROS = [0x660, 0x6f0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66];
@@ -222,13 +223,23 @@ export function parseAnnouncement(rawText, { nowMs = Date.now() } = {}) {
   if (/\b(18\+|18 and above|18 & above|adults only)\b/i.test(flat)) vibes.push('18+');
   if (/\b(introvert|solo friendly|come alone|solo travell?ers)\b/i.test(flat)) vibes.push('introvert-friendly');
   if (vibes.length) set('vibe_tags', [...new Set(vibes)], 0.75);
-  const prose = body.filter((l) => l !== draft.title && !/^(title|event|date|time|venue|location|meeting|price|fee|cost|seats|when|where|note)\b\s*[:\-–]/i.test(l) && l.length > 25 && !itinRe.test(l)).slice(0, 4).join(' ');
-  const descAll = [titleRest, prose].filter(Boolean).join(' ');
+  // description = prose only: drop anything that is really date / time / price / contact logistics (those live in their own fields)
+  const MONTH_DATE = new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?[\\s\\-/.,]*(?:${MON})\\b|\\b(?:${MON})\\.?\\s*\\d{1,2}\\b|\\b\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b`, 'i');
+  const WEEKDAY_LINE = /^(?:[^\p{L}]*)(?:this\s+|coming\s+|next\s+)?(?:sun|mon|tues?|wed|thur?s?|fri|sat)[a-z]*\b[^.]{0,25}$/iu;
+  const isLogistics = (l) => !!(findTime(l) || findRange(l) || MONTH_DATE.test(l) || WEEKDAY_LINE.test(l) || /(?:₹|\brs\.?|\binr\b|rupees?)\s*\d|\b\d[\d,]*\s*(?:rs\.?|rupees|inr|₹|\/-)|\b(?:fees?|cost|price|charges?)\s*[:\-–=]|\[number hidden\]|\[link hidden\]|\[UPI\/email hidden\]|\[handle hidden\]|\b(?:call|whatsapp|wa me|dm|contact|book(?:ing)? (?:at|on|via))\b/i.test(l));
+  const stripLogistics = (t) => t.split(/(?<=[.!?])\s+/).filter((x) => x && !isLogistics(x)).join(' ').trim();
+  const prose = body.filter((l) => l !== draft.title && !/^(title|event|date|time|venue|location|meeting|price|fee|cost|seats|when|where|note)\b\s*[:\-–]/i.test(l) && l.length > 25 && !itinRe.test(l) && !isLogistics(l)).slice(0, 4).map(stripLogistics).filter(Boolean).join(' ');
+  const descAll = [stripLogistics(titleRest), prose].filter(Boolean).join(' ');
   if (descAll) set('description', descAll.slice(0, 600), 0.5);
 
   // ---- finish
+  // area/city that cannot be resolved is reported honestly (never defaulted to a neighbourhood)
+  const needsArea = !draft.area;
+  if (needsArea) draft.area = null;
+  const cat = draft.category || null;
+  const coverHint = cat ? defaultCover(cat) : null;
   const missing = ['title', 'category', 'city_id', 'starts_at', 'ends_at', 'area', 'meeting_point', 'price_paise', 'min_seats', 'max_seats'].filter((k) => draft[k] === undefined || draft[k] === null);
-  return { parser: PARSER, draft, missing, confidence: conf, candidates, warnings, masked: masked.masked, masked_kinds: masked.kinds, notes: ['Price and minimum seats are never guessed; fill them in before publishing.', 'Phone numbers, UPI ids and links in the pasted text were removed.'] };
+  return { parser: PARSER, needs_area: needsArea, cover_hint: coverHint, draft, missing, confidence: conf, candidates, warnings, masked: masked.masked, masked_kinds: masked.kinds, notes: ['Price and minimum seats are never guessed; fill them in before publishing.', 'Phone numbers, UPI ids and links in the pasted text were removed.'] };
 }
 
 /** Re-applies the invariants to any provider output (LLM or otherwise): digits must literally appear in the pasted text. */
@@ -241,7 +252,8 @@ function enforceNoGuess(text, out) {
   if (d.min_seats != null && !appears(d.min_seats)) delete d.min_seats;
   for (const k of ['description', 'meeting_point', 'title', 'area', 'what_to_bring']) if (typeof d[k] === 'string') d[k] = maskSensitive(stripUrls(d[k])).text;
   const missing = ['title', 'category', 'city_id', 'starts_at', 'ends_at', 'area', 'meeting_point', 'price_paise', 'min_seats', 'max_seats'].filter((k) => d[k] === undefined || d[k] === null);
-  return { ...out, draft: d, missing };
+  const nc = d.category ? defaultCover(d.category) : null;
+  return { ...out, draft: d, missing, needs_area: !d.area, cover_hint: nc };
 }
 
 export async function importText(rawText, { nowMs = Date.now(), env = process.env } = {}) {

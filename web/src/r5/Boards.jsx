@@ -7,7 +7,7 @@ import { I } from '../icons.jsx';
 import { Skeleton, Empty, Sheet, EventCard, Cover, photoUrl } from '../components.jsx';
 import { shrink, checkImageFile, MAX_PHOTO_MB } from '../screens/PhotoUploader.jsx';
 import { ReportSheet } from '../screens/Safety.jsx';
-import { CATS, CITIES, fmtWhen, fmtDL, setTitle, plural } from '../util.js';
+import { catL, CATS, CITIES, fmtWhen, fmtDL, setTitle, plural } from '../util.js';
 import { safeGet, waLink, copyText } from './lib.js';
 
 const Back = ({ to = '/' }) => { const { t } = useApp(); return <Link to={to} className="back" aria-label={t('back')}><I.back /></Link>; };
@@ -34,7 +34,7 @@ export function AskSheet({ onClose, onDone, endpoint = '/requests', seed }) {
       <p className="small muted">{t('rq_ask_note')}</p>
       <div className="field"><label className="f" htmlFor="rq-t">{t('rq_what')}</label><input id="rq-t" value={f.title} maxLength={80} placeholder={t('rq_what_ph')} onChange={(e) => u('title', e.target.value)} /></div>
       <div className="field"><span className="f" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('category')}</span>
-        <div className="chips wrapx">{Object.entries(CATS).map(([k, c]) => <button key={k} type="button" className={'chip' + (f.category === k ? ' on' : '')} aria-pressed={f.category === k} onClick={() => u('category', f.category === k ? '' : k)}>{c.e} {c.label}</button>)}</div></div>
+        <div className="chips wrapx">{Object.entries(CATS).map(([k, c]) => <button key={k} type="button" className={'chip' + (f.category === k ? ' on' : '')} aria-pressed={f.category === k} onClick={() => u('category', f.category === k ? '' : k)}>{c.e} {catL(t, k)}</button>)}</div></div>
       <div className="field"><label className="f" htmlFor="rq-a">{t('rq_area')}</label><select id="rq-a" value={f.area} onChange={(e) => u('area', e.target.value)}><option value="">{t('rq_any_area', { city: city.name })}</option>{city.areas.map(([n]) => <option key={n}>{n}</option>)}</select></div>
       <div className="field"><span className="f" style={{ display: 'block', fontWeight: 600, fontSize: 13, marginBottom: 4 }}>{t('rq_when')}</span>
         <div className="chips wrapx" role="radiogroup" aria-label={t('rq_when')}>{[['weekend', t('rq_weekend')], ['weekday_evening', t('rq_weekday_eve')], ['weekday', t('rq_weekday')], ['any', t('rq_any')]].map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={f.kind === k} className={'chip' + (f.kind === k ? ' on' : '')} onClick={() => u('kind', k)}>{l}</button>)}</div></div>
@@ -55,7 +55,7 @@ export function RequestCard({ r, onChanged, host, onFulfil, locked }) {
   return (
     <div className="card pad r5-req">
       <div className="row between" style={{ alignItems: 'flex-start' }}><h3 className="grow">{r.title}</h3>{r.mine && <span className="tag haldi">{t('rq_yours')}</span>}</div>
-      <div className="small muted">{[r.category && `${CATS[r.category]?.e || ''} ${CATS[r.category]?.label || ''}`, r.area, whenText(r.when_window, t), r.max_price_paise != null && t('rq_upto', { amt: Math.round(r.max_price_paise / 100) })].filter(Boolean).join(' · ')}</div>
+      <div className="small muted">{[r.category && `${CATS[r.category]?.e || ''} ${catL(t, r.category)}`, r.area, whenText(r.when_window, t), r.max_price_paise != null && t('rq_upto', { amt: Math.round(r.max_price_paise / 100) })].filter(Boolean).join(' · ')}</div>
       {r.note && <p className="small" style={{ margin: '6px 0 0' }}>{r.note}</p>}
       <div className="row between wrap" style={{ marginTop: 8 }}>
         <span className="rq-count" aria-label={t('rq_wants', { n })}><b>+{n}</b> <span className="small">{t('rq_want_this')}</span></span>
@@ -87,7 +87,7 @@ export function Requests() {
       <header className="topbar"><Back /><h1>{t('rq_board')}</h1><button className="chip" onClick={() => setAsk(true)}><I.plus size={16} />{t('rq_ask_short')}</button></header>
       <main className="page stack">
         <p className="small muted" style={{ margin: 0 }}>{t('rq_board_note', { city: city.name })}</p>
-        <div className="fademask"><div className="chips" role="group" aria-label={t('category')}><button className={'chip' + (!cat ? ' on' : '')} aria-pressed={!cat} onClick={() => setCat('')}>{t('all')}</button>{Object.entries(CATS).map(([k, c]) => <button key={k} className={'chip' + (cat === k ? ' on' : '')} aria-pressed={cat === k} onClick={() => setCat(cat === k ? '' : k)}>{c.e} {c.label}</button>)}</div></div>
+        <div className="fademask"><div className="chips" role="group" aria-label={t('category')}><button className={'chip' + (!cat ? ' on' : '')} aria-pressed={!cat} onClick={() => setCat('')}>{t('all')}</button>{Object.entries(CATS).map(([k, c]) => <button key={k} className={'chip' + (cat === k ? ' on' : '')} aria-pressed={cat === k} onClick={() => setCat(cat === k ? '' : k)}>{c.e} {catL(t, k)}</button>)}</div></div>
         {gone ? <Empty text={t('rq_unavailable')}><Link className="btn" to="/">{t('explore_plans')}</Link></Empty>
           : items === null ? <Skeleton n={3} h={120} />
           : items.length === 0 ? <Empty text={t('rq_empty')}><button className="btn primary" onClick={() => setAsk(true)}>{t('rq_ask')}</button></Empty>
@@ -135,7 +135,7 @@ export function CommunityPage() {
     <>
       <header className="topbar"><Back to="/communities" /><h1>{c.name}</h1></header>
       <main className="page stack">
-        <div className="hero"><span className="sticker" style={{ position: 'absolute', right: 12, top: 12 }}>{c.kind || t('comm_title')}</span><h2 style={{ fontSize: 24 }}>{c.name}</h2><p className="small" style={{ margin: '6px 0' }}>{c.description}</p><div className="small">{t('comm_counts', { m: c.member_count || 0, u: c.upcoming_count || 0 })}{c.area ? ` · ${c.area}` : ''}</div>
+        <div className="hero"><span className="sticker" style={{ position: 'static', display: 'inline-block', marginBottom: 8, transform: 'none' }}>{c.kind || t('comm_title')}</span><h2 style={{ fontSize: 24, overflowWrap: 'anywhere' }}>{c.name}</h2><p className="small" style={{ margin: '6px 0' }}>{c.description}</p><div className="small">{t('comm_counts', { m: c.member_count || 0, u: c.upcoming_count || 0 })}{c.area ? ` · ${c.area}` : ''}</div>
           <div className="row wrap" style={{ marginTop: 10 }}><button className={'btn sm ' + (c.joined ? '' : 'primary')} aria-pressed={!!c.joined} onClick={toggle}>{c.joined ? t('comm_leave') : t('comm_join')}</button><a className="btn sm teal" href={waLink(t('comm_share_text', { name: c.name }), url)} target="_blank" rel="noreferrer"><I.share size={16} />WhatsApp</a><button className="btn sm" onClick={async () => showToast((await copyText(url)) ? t('link_copied') : url)}>{t('copy_link')}</button></div></div>
         {c.demo && <div className="banner warn small">{t('demo_community')}</div>}
         <h2>{t('upcoming_plans')}</h2>

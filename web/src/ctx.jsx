@@ -33,7 +33,7 @@ export function AppProvider({ children }) {
   const setTheme = (x) => { localStorage.setItem('chalo_theme', x); setThemeS(x); };
   const setDataSaver = (v) => { localStorage.setItem('chalo_ds', v ? '1' : '0'); setDS(v); };
   const setLoc = (p) => setLocS((o) => { const n = { ...o, ...p }; localStorage.setItem('chalo_loc2', JSON.stringify(n)); return n; });
-  const showToast = useCallback((msg, err) => { setToast({ msg, err }); setTimeout(() => setToast(null), 3200); }, []);
+  const showToast = useCallback((msg, err) => { setToast({ msg, err }); setTimeout(() => setToast(null), 2400); }, []);
   const refreshMe = useCallback(async () => {
     if (!getToken()) { setUser(null); return null; }
     try { const d = await get('/me'); const u = d.user || d; setUser(u); if (u.available_locales) setLocales(u.available_locales); return u; } catch (e) { if (e.status === 401) { setToken(null); setUser(null); } return null; }

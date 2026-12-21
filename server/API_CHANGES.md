@@ -313,3 +313,52 @@ Frontend-visible contract changes (backend hardening round):
 - Event cards/detail add `in_priority` (true when the viewer is in the run-again priority crowd, or staff; false otherwise, including logged out) and `priority_until` (already present, null once the window passes). Show the priority banner only when `priority_until && !in_priority`.
 - `GET /events/:id/translate?lang=hi|te|kn`: mock provider now returns visibly labelled text (`'[Telugu demo] ' + original`, `[Hindi demo]`, `[Kannada demo]`) and `demo_translation:true`, plus `demo_label`. Safety lines unchanged.
 - Admin: `GET /admin/crews`, `GET /admin/album-reports`, `GET /admin/requests?status=open|hidden|reported` now exist with actions: `POST /admin/crews/:id/dissolve`, `POST /admin/album-photos/:id/hide|restore`, `POST /admin/requests/:id/hide|restore`. Lists carry an `actions` array per row.
+
+---------------------------------------------------------------------------------------------------
+# Final persona round — frontend: read this
+Errors still `{error:{code,message,details?}}`. All additions are backwards compatible except the two noted CHANGED items.
+
+## Host event objects (`GET /events/:id` as host/cohost/admin, `GET /host/events` items)
+- NEW `min_seats`, `max_seats`, `decision_deadline` (ISO) on the staff view of `GET /events/:id` (also `{event}` wrapper) and on every item of `GET /host/events`. Strangers/attendees do NOT get `min_seats`/`max_seats` flat fields (they use `progress.min/max`). `progress` is unchanged.
+- NEW `can_broadcast: boolean` (same two places). False when the plan is not published/confirmed (so completed, cancelled, draft, full, running), already started, already broadcast, or the host already broadcast in the last 24h. Staff detail also has `broadcast_blocked_reason: string|null` (human sentence to show under a disabled button).
+- `POST /host/events/:id/same-again` errors are now clear: 409 `EVENT_NOT_OPEN` ("This plan is completed, so "Same again?" cannot be sent. Run it again as a new plan..."), 409 `EVENT_STARTED`, 409 `BROADCAST_LIMIT` (once per plan), 429 `BROADCAST_LIMIT` (once per day). `error.details.can_broadcast=false`.
+
+## GET /me
+- `is_host: boolean` (true for the owner of a host profile OR a cohost member). Already present; confirmed and tested. Skip `/host/*` calls when false.
+
+## Metrics (CHANGED semantics) — `GET /host/metrics`
+Everything is in seats, completed events only for the headline.
+- confirmed = seats that were `sure` when the plan ran (= attended + no_show).
+- `fill_rate` = confirmed / max_seats (0-1, CHANGED: was attended/max). `show_up_rate` = attended / confirmed (0-1).
+- NEW `fill_rate_pct`, `show_up_rate_pct` (integer 0-100 or null), `confirmed_total`, `capacity_total`, `attended_total` (seats), `definitions{confirmed,fill_rate,show_up_rate}`.
+- `per_event[]` uses the same formulas: NEW `capacity`, `confirmed`, `attended`, `no_show`; `max_seats` kept; `sure` kept (= confirmed); `fill_pct = round(confirmed/capacity*100)`; `show_up_pct = round(attended/confirmed*100)` (null until completed). Example: 5 confirmed, 3 attended, 8 max -> fill 63%, show-up 60% in both headline and row.
+
+## Women-only trust
+- `GET /host/events/:id/roster`: for events with `gender_rule:'women_only'` each member (in `sure/maybe/waitlist/pending_approval/others/groups[].members/members[]`) has `unverified_gender: boolean` (true = gender is self-declared, not verified by admin). Field is absent on non-women-only events.
+- Staff `GET /events/:id` `roster[]` also carries `unverified_gender` (staff only, women-only events only). Attendees never see it. No new PII.
+- `POST /events/:id/interest` and `/confirm` responses on a women-only plan include `gender_verified: boolean` and, when false, `gender_hint: string`. Absent on other plans. `require_verified_gender` behaviour unchanged (403 `GENDER_NOT_VERIFIED`).
+
+## Host verification requests
+- `POST /host/verification-request {note?<=500 chars}` (host) -> 201 `{request:{id,status:'pending',note,created_at,...}}`. Errors: 403 `HOST_REQUIRED`, 409 `REQUEST_OPEN` (one pending at a time), 409 `ALREADY_VERIFIED`, 429 `VERIFICATION_RATE_LIMITED` (max 3 per 30 days), 400 `NOTE_TOO_LONG`. Contact details in the note are masked. Audit-logged (`host.verification_request`).
+- `GET /host/verification-request` -> `{request|null (latest), verified, tier}`.
+- `GET /admin/verification-requests?status=pending|approved|rejected` (default: all, pending first) -> `{requests:[{id,status,note,tier,decision_note,created_at,decided_at,host:{id,handle,display_name,verified,tier,city_id},events_hosted,completion_rate(0-1|null),report_count}], pending, count}`. `completion_rate` = completed / (completed + cancelled-after-publish). `report_count` = all reports on the host's events or the host user.
+- `POST /admin/verification-requests/:id/decide {action:'approve'|'reject', note (required), tier?:'T0'|'T1'|'T2' (default T1)}` -> `{request, host}`. Approve sets `hosts.verified=1` + tier (same tiers as `/admin/hosts/:id/verify`), notifies the host. 409 `ALREADY_DECIDED`. Audit actions `host.verify` / `host.verification_rejected`.
+
+## Admin reports + notes
+- `GET /admin/reports` unchanged (flat). NEW `GET /admin/reports/grouped?status=open` -> `{groups:[{target_type,target_id,status,report_count,reporter_count,reasons:[{reason,count}] (most common first),report_ids[],first_reported_at,last_reported_at,event_id (link-able event id for event/message/room targets, else null),target{...}}],count}` sorted by reporter_count desc.
+- NEW `POST /admin/reports/group-resolve {target_type,target_id,action:'dismiss'|'warn'|'cancel_event',note}` resolves all open reports of that target -> `{ok,resolved:n}`; 404 if none open.
+- CHANGED: `note` is REQUIRED (trimmed, 1-300 chars) for `POST /admin/reports/:id/resolve` with `warn` or `cancel_event`, for `group-resolve` with those actions, and for `POST /admin/hosts/:id/verify`. Missing/blank -> 400 `NOTE_REQUIRED`; over 300 -> 400 `NOTE_TOO_LONG`. `dismiss` keeps note optional. Notes are stored in `audit_log.meta.note` (and in `reports.resolution`).
+- NEW `GET /admin/audit-log?target_type&target_id&action&limit<=200` -> `{entries:[{id,actor,actor_name,action,target_type,target_id,meta,created_at}]}` newest first. Admin only.
+
+## Smart paste — `POST /host/events/import-text`
+- Description no longer contains date/time/price/phone/link/"call to book" lines or sentences.
+- NEW `cover_hint:{emoji,gradient[2],category}|null` (category-correct default cover for the detected category; null when no category found).
+- NEW `needs_area: boolean`. When the area/venue cannot be matched, `draft.area` is `null`, `needs_area:true` and `missing` includes `area` (no default neighbourhood is ever assumed; `city_id` may still be set).
+
+## Check-in pass code
+- Registration objects (`myRegistration`, `/me/plans[].registration`, interest/confirm responses) for `sure`/`attended` state now include `pass_code`: 6 chars, uppercase, alphabet `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (no 0/O/1/I/L), unique per event. `qr_token` is unchanged.
+- `POST /host/events/:id/checkin` accepts `{pass_code}` (case-insensitive, spaces/hyphens ignored) in addition to `{qr_token}` / `{registration_id}`. A short value sent as `qr_token` (<= 8 chars) is also tried as a pass code. Unknown -> 404 `NOT_FOUND`. Old tokens keep working.
+
+## Not changed (checked)
+- Refund tiers: the server never adds default tiers on update and rejects duplicate `hours_before` (400), so duplicate "default" rows after "Add tier" are a UI state bug.
+- Admin album card "0": `GET /admin/album-reports` returns `reports` as a plain number (0 is a legitimate count); the stray "0" is a UI `{n && <.../>}` render. Use `reports > 0 && ...` or `reports ? ... : null`.

@@ -1,2 +1,2 @@
-3114
-curl -s http://localhost:3114/api/events | head -c 400
+3917
+curl -s http://localhost:3917/api/events | head -c 400

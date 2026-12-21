@@ -1,9 +1,9 @@
 import { jparse, firstName, haversineKm, round1, maskPhone, HOUR, safeMapsLink } from './util.js';
 import { parseEvent } from './events.js';
-import { counts, depositDue, refundPct, isStaff, isOwner, getReg, menSeats, disputeEndsAt, getEvent } from './lifecycle.js';
+import { passCodeOf, counts, depositDue, refundPct, isStaff, isOwner, getReg, menSeats, disputeEndsAt, getEvent } from './lifecycle.js';
 import * as pay from './payments.js';
 import { tiersOf, summaryText, summaryLines } from './refund.js';
-import { hostReliability, womenHosted, cardExtras, familiarStats } from './r5/derive.js';
+import { hostReliability, womenHosted, cardExtras, familiarStats, broadcastState } from './r5/derive.js';
 import { cameWithFriendCount, inviteInfo } from './r5/invites.js';
 
 export const AVATAR_EMOJI = ['🦚', '🐯', '🦋', '🌻', '🐘', '🥭', '🪁', '🌶️', '🐒', '🪔', '🦜', '🍃'];
@@ -63,6 +63,7 @@ export function regView(ctx, reg, ev) {
   const a = jparse(reg.answers, {});
   const v = { id: reg.id, event_id: reg.event_id, state: reg.state, seats: reg.seats, intent: a.intent || null,
     qr_token: ['sure', 'attended'].includes(reg.state) ? reg.qr_token : undefined,
+    pass_code: ['sure', 'attended'].includes(reg.state) ? passCodeOf(ctx, reg) : undefined,
     payment_due_at: reg.payment_due_at, claim_expires_at: reg.claim_expires_at, checked_in_at: reg.checked_in_at,
     deposit_held_paise: held, created_at: reg.created_at };
   if (reg.state === 'waitlist') v.waitlist_size = ctx.get(`SELECT COUNT(*) n FROM registrations WHERE event_id=? AND state='waitlist'`, reg.event_id).n;
@@ -126,7 +127,7 @@ export function eventDetail(ctx, ev, viewer, opts = {}) {
   const rosterOut = roster.map(({ r, state }) => {
     const first = firstName(r.name), k = keyOf(r), n = idx.get(k) || 0; idx.set(k, n + 1);
     return { first_name: showName ? first : first.slice(0, 1).toUpperCase() + '.', initial: lastInitial(r.name), disambiguator: seen.get(k) > 1 ? String.fromCharCode(65 + (n % 26)) : null,
-      avatar: jparse(r.avatar, null), verified: !!r.verified, state, seats: r.seats };
+      avatar: jparse(r.avatar, null), verified: !!r.verified, state, seats: r.seats, ...(staff && ev.gender_rule === 'women_only' ? { unverified_gender: !r.gender_verified } : {}) };
   });
   const room = confirmed || staff ? ctx.get('SELECT id, archived FROM chat_rooms WHERE event_id=?', ev.id) : null;
   const d = {
@@ -144,7 +145,9 @@ export function eventDetail(ctx, ev, viewer, opts = {}) {
   };
   // Exact meeting info: only sure members, hosts/cohosts, admins
   if (confirmed || staff) { d.meeting_point = e.meeting_point; d.maps_link = safeMapsLink(e.maps_link); }
-  if (staff) { d.emergency_contact = e.emergency_contact; d.visibility = e.visibility; d.share_token = e.share_token; d.can_edit = isOwner(ctx, ev, viewer.id); }
+  if (staff) { d.emergency_contact = e.emergency_contact; d.visibility = e.visibility; d.share_token = e.share_token; d.can_edit = isOwner(ctx, ev, viewer.id);
+    d.min_seats = ev.min_seats; d.max_seats = ev.max_seats; d.decision_deadline = ev.decision_deadline;
+    const bs = broadcastState(ctx, ev); d.can_broadcast = bs.can; d.broadcast_blocked_reason = bs.can ? null : bs.message; }
   d.meeting_point_locked = !(confirmed || staff);
   d.came_with_friend_count = cameWithFriendCount(ctx, ev.id);
   d.early_access_until = ev.early_access_until && ev.early_access_until > ctx.nowISO() ? ev.early_access_until : null;
@@ -165,3 +168,5 @@ export function shareView(ctx, ev, baseUrl) {
     deposit_due_paise: dep.due_paise, path, url: baseUrl ? baseUrl + path : path,
     whatsapp_text: `Chalo? ${e.title} on ${when}. ${p.needed ? `${p.needed} more needed to confirm. ` : ''}${baseUrl ? baseUrl + path : path}` };
 }
+
+export const broadcastOk = (ctx, ev) => broadcastState(ctx, ev).can;

@@ -5,6 +5,7 @@ import { post } from '../api.js';
 import { Sheet } from '../components.jsx';
 import { I } from '../icons.jsx';
 import { fmtWhen } from '../util.js';
+const inTxt = (t, sure, min) => (min > 0 && sure < min ? t('progress_in', { sure, min }) : t('progress_in_full', { sure }));
 import { safeGet, renderCard, shareImage, waLink, copyText, saveBlob } from './lib.js';
 
 const evUrl = (e) => location.origin + '/e/' + (e.slug || e.id);
@@ -20,13 +21,13 @@ export function TicketSheet({ e, onClose }) {
   const [r, setR] = useState(null);
   const text = t('ticket_share_text', { title: e.title });
   const url = evUrl(e);
-  useEffect(() => { let off = false; renderCard({ event: e, title: e.title, when: fmtWhen(e.starts_at), area: e.area, sure, min, kind: 'ticket', headline: t('x_of_y_in', { x: sure, y: min || sure }), sub: t('ticket_sub') }).then((x) => !off && setR(x)); return () => { off = true; }; }, [e.id, sure]);
+  useEffect(() => { let off = false; renderCard({ event: e, title: e.title, when: fmtWhen(e.starts_at), area: e.area, sure, min, kind: 'ticket', headline: inTxt(t, sure, min), sub: t('ticket_sub') }).then((x) => !off && setR(x)); return () => { off = true; }; }, [e.id, sure]);
   const share = async () => { const s = await shareImage(r?.blob, text, url); if (s === 'link') { window.open(waLink(text, url), '_blank', 'noreferrer'); } };
   const copy = async () => showToast((await copyText(url)) ? t('link_copied') : url);
   return (
     <Sheet title={t('your_ticket')} onClose={onClose}>
       <Preview img={r?.url} alt={t('ticket_alt', { title: e.title, x: sure, y: min || sure })} />
-      <p className="small" style={{ margin: '8px 0' }}><b>{t('x_of_y_in', { x: sure, y: min || sure })}</b> · {t('ticket_note')}</p>
+      <p className="small" style={{ margin: '8px 0' }}><b>{inTxt(t, sure, min)}</b> · {t('ticket_note')}</p>
       <div className="stack-s">
         <button className="btn primary block" disabled={!r} onClick={share}><I.share size={18} />{t('share_ticket')}</button>
         <div className="row"><button className="btn grow" disabled={!r} onClick={() => saveBlob(r.blob, 'chalo-ticket.png')}><I.download size={18} />{t('save_image')}</button><button className="btn grow" onClick={copy}>{t('copy_link')}</button></div>

@@ -48,6 +48,7 @@ export default function Chat() {
   const pin = async (mid) => { try { await post(`/rooms/${id}/pin/${mid}`); loadRoom(); showToast(t('pinned')); } catch (e) { showToast(e.message, true); } };
   const mute = async () => { try { await post(`/rooms/${id}/mute`); showToast(t('mute_toggled')); } catch (e) { showToast(e.message, true); } setMenu(false); };
   const leave = async () => { if (!confirm(t('leave_chat_q'))) return; try { await post(`/rooms/${id}/leave`); nav('/inbox'); } catch (e) { showToast(e.message, true); } };
+  const blockNow = async (m) => { try { await post('/blocks', { user_id: m.id }); onBlocked(m.id); showToast(t('blocked_toast', { name: m.first_name })); } catch (e) { showToast(e.message, true); } };
   const onBlocked = (uid) => { const n = [...new Set([...blocked, uid])]; setBlocked(n); lsSet('chalo_blocked', n); };
   const pinned = room?.pinned || null;
   const members = (room?.members || []).filter((m) => !blocked.includes(m.id));
@@ -91,7 +92,7 @@ export default function Chat() {
         <div className="stack-s">{members.map((m, i) => <div key={m.id} className="listrow row">
           <span className="ic sm" style={{ background: (m.avatar?.color || avColor(m.first_name)), borderRadius: '50%' }} aria-hidden="true">{m.avatar?.emoji || initial(m.first_name)}</span>
           <div className="grow"><b>{names[i]}</b>{m.id === user?.id && <span className="muted small"> ({t('you')})</span>} {(m.role_badge) && <span className="tag haldi">{m.role_badge}</span>} {m.verified && <span className="tag ok"><I.tick size={11} />{t('verified')}</span>}</div>
-          {m.id !== user?.id && <button className="btn sm" onClick={() => { setSheet(''); setPerson({ p: m }); }} aria-label={t('report_or_block', { name: names[i] })}><I.flag size={16} />{t('report')}</button>}</div>)}</div>
+          {m.id !== user?.id && <div className="row" style={{ gap: 6, flexShrink: 0 }}><button className="btn sm" onClick={() => { setSheet(''); setPerson({ p: m }); }} aria-label={t('report_name', { name: names[i] })}><I.flag size={16} />{t('report')}</button><button className="btn sm" onClick={() => blockNow(m)} aria-label={t('block_name', { name: names[i] })}>{t('block_btn')}</button></div>}</div>)}</div>
         <p className="tiny muted">{t('roster_chat_note')}</p></Sheet>}
       {person && <PersonSheet person={person.p} messageId={person.mid} onClose={() => setPerson(null)} onBlocked={onBlocked} />}
       {sheet === 'report' && <ReportSheet type={crew ? 'room' : 'event'} id={crew ? room?.id || id : room?.event_id} onClose={() => setSheet('')} />}

@@ -1,5 +1,6 @@
 import { EN_R5, HI_R5 } from './i18n.r5.js';
 import { EN_R6 } from './i18n.r6.js';
+import { EN_R7, HI_R7, TE_R7, KN_R7 } from './i18n.r7.js';
 // Central UI dictionary. Rules: English mode is plain English. Hinglish ('hi') only changes feelings and
 // greetings; facts (time, place, money, refund terms) stay English everywhere. Missing keys fall back to English.
 export const EN = {
@@ -127,14 +128,14 @@ const HI = {
 };
 HI.all_made_up = 'All data on this prototype is made up.';
 
-Object.assign(EN, EN_R5, EN_R6); Object.assign(HI, HI_R5);
+Object.assign(EN, EN_R5, EN_R6, EN_R7); Object.assign(HI, HI_R5, HI_R7);
 const DICT = { en: EN, hi: HI, te: {}, kn: {} };
 /** Telugu / Kannada are loaded on demand (keeps the first-load bundle small). Resolves once the dictionary is registered. */
 export const NEEDS_NATIVE_REVIEW = { te: true, kn: true };
 export function loadLang(l) {
   if (l !== 'te' && l !== 'kn') return Promise.resolve();
   if (Object.keys(DICT[l]).length) return Promise.resolve();
-  return Promise.all(l === 'te' ? [import('./i18n.te.js'), import('./i18n.te.r5.js')] : [import('./i18n.kn.js'), import('./i18n.kn.r5.js')]).then(([m, r5]) => { DICT[l] = { ...m.default, ...r5.default }; });
+  return Promise.all(l === 'te' ? [import('./i18n.te.js'), import('./i18n.te.r5.js')] : [import('./i18n.kn.js'), import('./i18n.kn.r5.js')]).then(([m, r5]) => { DICT[l] = { ...m.default, ...r5.default, ...(l === 'te' ? TE_R7 : KN_R7) }; });
 }
 const NEEDS = ['aap_in'];
 /** Share of English UI keys a locale has translated. Hinglish is complete by design (facts stay English). */
